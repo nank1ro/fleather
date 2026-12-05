@@ -56,6 +56,50 @@ void main() {
       tester.view.viewInsets = FakeViewPadding.zero;
     });
 
+    testWidgets('can skip scheduling or running a caret reveal',
+        (tester) async {
+      final document = ParchmentDocument.fromDelta(
+          Delta()..insert(List.filled(30, 'Test\n').join()));
+      final controller = FleatherController(document: document);
+      final scrollController = ScrollController();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+      var skipCaretReveal = false;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 100,
+            child: FleatherEditor(
+              controller: controller,
+              scrollController: scrollController,
+              autofocus: true,
+              skipCaretReveal: () => skipCaretReveal,
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final end = TextSelection.collapsed(offset: document.length - 1);
+
+      skipCaretReveal = true;
+      controller.updateSelection(end);
+      skipCaretReveal = false;
+      await tester.pumpAndSettle();
+      expect(scrollController.offset, 0,
+          reason: 'the skipped change should not schedule a reveal');
+
+      controller.updateSelection(end);
+      skipCaretReveal = true;
+      await tester.pumpAndSettle();
+      expect(scrollController.offset, 0,
+          reason: 'the queued reveal should check the hook again');
+
+      skipCaretReveal = false;
+      controller.updateSelection(end);
+      await tester.pumpAndSettle();
+      expect(scrollController.offset, greaterThan(0));
+    });
+
     // Sentry NOTES-CALCULATOR-EM: the selection overlay's scroll update asked
     // for the endpoints of a range ending in a line that had no render box
     // yet, right after an edit, and `extentChild!` threw.

@@ -93,7 +93,9 @@ mixin RawEditorStateTextInputClientMixin on EditorState
   ///
   /// This method may not actually send an update to native side if it thinks
   /// remote value is up to date or identical.
-  void updateRemoteValueIfNeeded() {
+  void updateRemoteValueIfNeeded() => _updateRemoteValue();
+
+  void _updateRemoteValue({bool force = false}) {
     if (!hasConnection) return;
 
     final value = textEditingValue;
@@ -107,7 +109,7 @@ mixin RawEditorStateTextInputClientMixin on EditorState
       composing: _lastKnownRemoteTextEditingValue?.composing,
     );
 
-    if (actualValue == _lastKnownRemoteTextEditingValue) return;
+    if (!force && actualValue == _lastKnownRemoteTextEditingValue) return;
 
     if (spellCheckEnabled &&
         actualValue.text.isNotEmpty &&
@@ -168,7 +170,14 @@ mixin RawEditorStateTextInputClientMixin on EditorState
   void updateEditingValueWithDeltas(List<TextEditingDelta> textEditingDeltas) {
     if (!shouldCreateInputConnection || textEditingDeltas.isEmpty) return;
 
-    for (final textEditingDelta in textEditingDeltas) {
+    final mapDelta = widget.mapTextEditingDelta;
+    var needsResync = false;
+    for (final delta in textEditingDeltas) {
+      final textEditingDelta =
+          mapDelta == null ? delta : mapDelta(delta, textEditingValue);
+      needsResync = needsResync || !identical(delta, textEditingDelta);
+      if (textEditingDelta == null) continue;
+
       int start = 0, length = 0;
       String data = '';
       if (textEditingDelta is TextEditingDeltaInsertion) {
@@ -237,6 +246,10 @@ mixin RawEditorStateTextInputClientMixin on EditorState
         hideToolbar(true);
       }
     }
+
+    // The platform applied the original deltas. Resend the final state after
+    // mapping or dropping any deltas in this batch.
+    if (needsResync) _updateRemoteValue(force: true);
   }
 
   @override

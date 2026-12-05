@@ -310,6 +310,16 @@ class FleatherEditor extends StatefulWidget {
 
   final TextSelectionControls? textSelectionControls;
 
+  /// Maps each platform text editing delta against the editor's current value
+  /// before checking its range. Return null to discard the delta and resend
+  /// the current editing state to the platform.
+  final TextEditingDelta? Function(
+      TextEditingDelta delta, TextEditingValue current)? mapTextEditingDelta;
+
+  /// Returns true to suppress automatic caret reveals. Checked before an
+  /// editing change schedules a reveal and before any queued reveal runs.
+  final bool Function()? skipCaretReveal;
+
   const FleatherEditor(
       {super.key,
       required this.controller,
@@ -340,7 +350,9 @@ class FleatherEditor extends StatefulWidget {
       this.contextMenuBuilder = defaultContextMenuBuilder,
       this.embedBuilder = defaultFleatherEmbedBuilder,
       this.linkActionPickerDelegate = defaultLinkActionPickerDelegate,
-      this.textSelectionControls});
+      this.textSelectionControls,
+      this.mapTextEditingDelta,
+      this.skipCaretReveal});
 
   @override
   State<FleatherEditor> createState() => _FleatherEditorState();
@@ -493,6 +505,8 @@ class _FleatherEditorState extends State<FleatherEditor>
     Widget child = RawEditor(
       key: editableTextKey,
       controller: widget.controller,
+      mapTextEditingDelta: widget.mapTextEditingDelta,
+      skipCaretReveal: widget.skipCaretReveal,
       focusNode: widget.focusNode,
       scrollController: widget.scrollController,
       scrollable: widget.scrollable,
@@ -598,6 +612,8 @@ class RawEditor extends StatefulWidget {
   const RawEditor({
     super.key,
     required this.controller,
+    this.mapTextEditingDelta,
+    this.skipCaretReveal,
     this.focusNode,
     this.scrollController,
     this.scrollable = true,
@@ -641,6 +657,13 @@ class RawEditor extends StatefulWidget {
 
   /// Controls the document being edited.
   final FleatherController controller;
+
+  /// Maps platform text editing deltas. See [FleatherEditor.mapTextEditingDelta].
+  final TextEditingDelta? Function(
+      TextEditingDelta delta, TextEditingValue current)? mapTextEditingDelta;
+
+  /// Suppresses automatic caret reveal. See [FleatherEditor.skipCaretReveal].
+  final bool Function()? skipCaretReveal;
 
   /// Controls whether this editor has keyboard focus.
   final FocusNode? focusNode;
@@ -1672,7 +1695,9 @@ class RawEditorState extends EditorState
   }
 
   void _didChangeTextEditingValue() {
-    _showCaretOnScreen();
+    if (widget.skipCaretReveal?.call() != true) {
+      _showCaretOnScreen();
+    }
     updateRemoteValueIfNeeded();
     _cursorController.startOrStopCursorTimerIfNeeded(
         _hasFocus, widget.controller.selection);
@@ -1812,7 +1837,7 @@ class RawEditorState extends EditorState
     SchedulerBinding.instance.addPostFrameCallback((Duration _) {
       _showCaretOnScreenScheduled = false;
 
-      if (!mounted) {
+      if (!mounted || widget.skipCaretReveal?.call() == true) {
         return;
       }
 
