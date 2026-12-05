@@ -198,6 +198,13 @@ class FleatherController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Composes a mapped native edit verbatim and clears pending input styles.
+  void composeInputChange(Delta change, TextSelection selection) {
+    _autoFormats.cancelActive();
+    _toggledStyles = ParchmentStyle();
+    compose(change, selection: selection, source: ChangeSource.local);
+  }
+
   // Capture auto format cancellation
   // Returns `true` is auto format undo should let deletion propagate to
   // document; `false` otherwise

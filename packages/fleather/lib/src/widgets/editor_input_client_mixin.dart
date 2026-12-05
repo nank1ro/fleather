@@ -172,11 +172,34 @@ mixin RawEditorStateTextInputClientMixin on EditorState
 
     final mapDelta = widget.mapTextEditingDelta;
     var needsResync = false;
+    var startsBatch = true;
+    TextEditingValue current() => textEditingValue;
     for (final delta in textEditingDeltas) {
-      final textEditingDelta =
-          mapDelta == null ? delta : mapDelta(delta, textEditingValue);
-      needsResync = needsResync || !identical(delta, textEditingDelta);
+      final mapped = mapDelta?.call(
+        delta,
+        current,
+        startsBatch: startsBatch,
+      );
+      startsBatch = false;
+      final textEditingDelta = mapDelta == null ? delta : mapped?.delta;
+      final rebased = !identical(delta, textEditingDelta);
+      needsResync = needsResync || rebased;
       if (textEditingDelta == null) continue;
+      if (mapped?.documentChange case final change?) {
+        _lastKnownRemoteTextEditingValue =
+            textEditingDelta.apply(_lastKnownRemoteTextEditingValue!);
+        widget.controller.composeInputChange(change, textEditingDelta.selection);
+        if (change.map((op) => op.isInsert).contains(true)) hideToolbar(true);
+        continue;
+      }
+      if (rebased &&
+          textEditingDelta is TextEditingDeltaNonTextUpdate &&
+          textEditingDelta.selection == widget.controller.selection &&
+          textEditingDelta.composing ==
+              _lastKnownRemoteTextEditingValue?.composing) {
+        // The stale native update already agrees with the live editor.
+        continue;
+      }
 
       int start = 0, length = 0;
       String data = '';

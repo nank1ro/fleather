@@ -99,6 +99,20 @@ Widget defaultFleatherEmbedBuilder(BuildContext context, EmbedNode node) {
       'embedBuilder property of FleatherEditor or FleatherField widgets.');
 }
 
+/// When supplied, `documentChange` is composed verbatim. It must include any
+/// required formatting and adjustments to satisfy the document model.
+/// The platform delta supplies the resulting text, selection, and composing.
+typedef MappedTextEditingDelta = ({
+  TextEditingDelta delta,
+  Delta? documentChange,
+});
+
+typedef TextEditingDeltaMapper = MappedTextEditingDelta? Function(
+  TextEditingDelta delta,
+  ValueGetter<TextEditingValue> current, {
+  required bool startsBatch,
+});
+
 /// Widget for editing rich text documents.
 class FleatherEditor extends StatefulWidget {
   /// Controller object which establishes a link between a rich text document
@@ -310,11 +324,11 @@ class FleatherEditor extends StatefulWidget {
 
   final TextSelectionControls? textSelectionControls;
 
-  /// Maps each platform text editing delta against the editor's current value
-  /// before checking its range. Return null to discard the delta and resend
-  /// the current editing state to the platform.
-  final TextEditingDelta? Function(
-      TextEditingDelta delta, TextEditingValue current)? mapTextEditingDelta;
+  /// Maps each platform delta before checking its range. The mapper can
+  /// carry its position mapping across deltas until `startsBatch` is true.
+  /// Supply a document change to apply several edits as one undoable change.
+  /// Return null to discard the delta and resend the current editing state.
+  final TextEditingDeltaMapper? mapTextEditingDelta;
 
   /// Returns true to suppress automatic caret reveals. Checked before an
   /// editing change schedules a reveal and before any queued reveal runs.
@@ -659,8 +673,7 @@ class RawEditor extends StatefulWidget {
   final FleatherController controller;
 
   /// Maps platform text editing deltas. See [FleatherEditor.mapTextEditingDelta].
-  final TextEditingDelta? Function(
-      TextEditingDelta delta, TextEditingValue current)? mapTextEditingDelta;
+  final TextEditingDeltaMapper? mapTextEditingDelta;
 
   /// Suppresses automatic caret reveal. See [FleatherEditor.skipCaretReveal].
   final bool Function()? skipCaretReveal;
@@ -952,6 +965,9 @@ abstract class EditorState extends State<RawEditor>
   void hideMagnifier();
 
   void requestKeyboard();
+
+  /// Stops the caret reveal on the editor's own scroll controller.
+  void cancelCaretReveal();
 }
 
 // TODO: apply styling and color to spelling suggestion
@@ -1824,6 +1840,24 @@ class RawEditorState extends EditorState
   static const Curve _caretAnimationCurve = Curves.fastOutSlowIn;
 
   bool _showCaretOnScreenScheduled = false;
+  ScrollActivity? _caretScroll;
+
+  // ScrollPosition does not expose a handle for cancelling one animation.
+  // Read its activity by identity so a drag or a later scroll can continue.
+  ScrollActivity? _scrollActivity(ScrollPosition position) =>
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      position.activity;
+
+  @override
+  void cancelCaretReveal() {
+    final caretScroll = _caretScroll;
+    _caretScroll = null;
+    if (caretScroll == null || !_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (identical(caretScroll, _scrollActivity(position))) {
+      position.jumpTo(position.pixels);
+    }
+  }
 
   void _showCaretOnScreen([bool withAnimation = true]) {
     if (!_hasFocus ||
@@ -1841,6 +1875,9 @@ class RawEditorState extends EditorState
         return;
       }
 
+      final position = widget.scrollable ? _scrollController.position : null;
+      final previousActivity =
+          position == null ? null : _scrollActivity(position);
       final localRect =
           renderEditor.getLocalRectForCaret(textEditingValue.selection.extent);
       final editorRect = Rect.fromLTWH(
@@ -1871,6 +1908,12 @@ class RawEditorState extends EditorState
             _scrollController.jumpTo(
                 math.min(offset, _scrollController.position.maxScrollExtent));
           }
+        }
+      }
+      if (position != null) {
+        final activity = _scrollActivity(position);
+        if (activity is DrivenScrollActivity && activity != previousActivity) {
+          _caretScroll = activity;
         }
       }
     });

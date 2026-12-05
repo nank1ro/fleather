@@ -100,6 +100,43 @@ void main() {
       expect(scrollController.offset, greaterThan(0));
     });
 
+    testWidgets('cancels the active caret reveal at its current scroll offset',
+        (tester) async {
+      final document = ParchmentDocument.fromDelta(
+          Delta()..insert(List.filled(30, 'Test\n').join()));
+      final controller = FleatherController(document: document);
+      final scrollController = ScrollController();
+      final key = GlobalKey<EditorState>();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 100,
+            child: FleatherEditor(
+              editorKey: key,
+              controller: controller,
+              scrollController: scrollController,
+              autofocus: true,
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      controller.updateSelection(
+          TextSelection.collapsed(offset: document.length - 1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 30));
+      final offset = scrollController.offset;
+      expect(offset, greaterThan(0));
+      expect(offset, lessThan(scrollController.position.maxScrollExtent));
+
+      key.currentState!.cancelCaretReveal();
+      await tester.pumpAndSettle();
+      expect(scrollController.offset, offset);
+    });
+
     // Sentry NOTES-CALCULATOR-EM: the selection overlay's scroll update asked
     // for the endpoints of a range ending in a line that had no render box
     // yet, right after an edit, and `extentChild!` threw.
