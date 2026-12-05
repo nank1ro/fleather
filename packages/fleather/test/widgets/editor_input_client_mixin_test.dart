@@ -7,6 +7,191 @@ import 'package:flutter_test/flutter_test.dart';
 import '../testing.dart';
 
 void main() {
+  testWidgets('maps a platform delta before checking its range',
+      (tester) async {
+    final controller = FleatherController(
+        document: ParchmentDocument.fromDelta(Delta()..insert('Hello hi\n')));
+    addTearDown(controller.dispose);
+    const staleDelta = TextEditingDeltaReplacement(
+      oldText: 'Hello world\n',
+      replacedRange: TextRange(start: 9, end: 11),
+      replacementText: 'LD',
+      selection: TextSelection.collapsed(offset: 11),
+      composing: TextRange.empty,
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FleatherEditor(
+          controller: controller,
+          autofocus: true,
+          mapTextEditingDelta: (delta, current, {required startsBatch}) {
+            expect(startsBatch, isTrue);
+            expect(delta, same(staleDelta));
+            expect(current(), controller.plainTextEditingValue);
+            return (
+              delta: TextEditingDeltaReplacement(
+                oldText: current().text,
+                replacedRange: const TextRange(start: 6, end: 8),
+                replacementText: 'HI',
+                selection: const TextSelection.collapsed(offset: 8),
+                composing: TextRange.empty,
+              ),
+              documentChange: null,
+            );
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    tester.testTextInput.log.clear();
+
+    getInputClient().updateEditingValueWithDeltas([staleDelta]);
+    await tester.pumpAndSettle(throttleDuration);
+
+    expect(controller.document.toPlainText(), 'Hello HI\n');
+    expect(controller.selection, const TextSelection.collapsed(offset: 8));
+    expect(tester.testTextInput.log.map((call) => call.method),
+        contains('TextInput.setEditingState'));
+    expect(tester.testTextInput.editingState,
+        controller.plainTextEditingValue.toJSON());
+  });
+
+  testWidgets('drops a null mapping and resends the current editing state',
+      (tester) async {
+    final controller = FleatherController(
+        document: ParchmentDocument.fromDelta(Delta()..insert('Hello\n')));
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FleatherEditor(
+          controller: controller,
+          autofocus: true,
+          mapTextEditingDelta: (delta, current, {required startsBatch}) => null,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    tester.testTextInput.log.clear();
+
+    getInputClient().updateEditingValueWithDeltas([
+      const TextEditingDeltaInsertion(
+        oldText: 'Hello\n',
+        textInserted: '!',
+        insertionOffset: 5,
+        selection: TextSelection.collapsed(offset: 6),
+        composing: TextRange.empty,
+      ),
+    ]);
+    await tester.pumpAndSettle(throttleDuration);
+
+    expect(controller.document.toPlainText(), 'Hello\n');
+    expect(controller.selection, const TextSelection.collapsed(offset: 0));
+    expect(tester.testTextInput.log.map((call) => call.method),
+        contains('TextInput.setEditingState'));
+    expect(tester.testTextInput.editingState,
+        controller.plainTextEditingValue.toJSON());
+  });
+
+  testWidgets('a disjoint native deletion clears the pending bold style',
+      (tester) async {
+    final controller = FleatherController(
+        document: ParchmentDocument.fromDelta(Delta()..insert('aKEEPb\n')));
+    addTearDown(controller.dispose);
+    final batchStarts = <bool>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FleatherEditor(
+          controller: controller,
+          autofocus: true,
+          mapTextEditingDelta: (delta, current, {required startsBatch}) {
+            batchStarts.add(startsBatch);
+            if (delta is! TextEditingDeltaDeletion) {
+              return (delta: delta, documentChange: null);
+            }
+            return (
+              delta: const TextEditingDeltaNonTextUpdate(
+                oldText: 'KEEP\n',
+                selection: TextSelection.collapsed(offset: 0),
+                composing: TextRange.empty,
+              ),
+              documentChange: Delta()..delete(1)..retain(4)..delete(1),
+            );
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    controller.formatText(0, 0, ParchmentAttribute.bold);
+
+    getInputClient().updateEditingValueWithDeltas([
+      const TextEditingDeltaDeletion(
+        oldText: 'ab\n',
+        deletedRange: TextRange(start: 0, end: 2),
+        selection: TextSelection.collapsed(offset: 0),
+        composing: TextRange.empty,
+      ),
+      const TextEditingDeltaInsertion(
+        oldText: 'KEEP\n',
+        insertionOffset: 0,
+        textInserted: 'x',
+        selection: TextSelection.collapsed(offset: 1),
+        composing: TextRange.empty,
+      ),
+    ]);
+    await tester.pumpAndSettle(throttleDuration);
+
+    expect(batchStarts, [true, false]);
+    expect(controller.document.toDelta(), Delta()..insert('xKEEP\n'));
+  });
+
+  testWidgets('a rebased selection echo leaves the caret offscreen',
+      (tester) async {
+    final text = List.filled(30, 'Test\n').join();
+    final controller = FleatherController(
+        document: ParchmentDocument.fromDelta(Delta()..insert(text)));
+    final scroll = ScrollController();
+    addTearDown(controller.dispose);
+    addTearDown(scroll.dispose);
+    const selection = TextSelection.collapsed(offset: 0);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          height: 100,
+          child: FleatherEditor(
+            controller: controller,
+            scrollController: scroll,
+            autofocus: true,
+            mapTextEditingDelta: (delta, current, {required startsBatch}) => (
+              delta: TextEditingDeltaNonTextUpdate(
+                oldText: text,
+                selection: selection,
+                composing: TextRange.empty,
+              ),
+              documentChange: null,
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final offset = scroll.position.maxScrollExtent;
+    expect(offset, greaterThan(0));
+    scroll.jumpTo(offset);
+    await tester.pumpAndSettle();
+
+    getInputClient().updateEditingValueWithDeltas([
+      const TextEditingDeltaNonTextUpdate(
+        oldText: 'Stale content\n',
+        selection: selection,
+        composing: TextRange.empty,
+      ),
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(scroll.offset, offset);
+    expect(controller.selection, selection);
+  });
+
   group('onFocusReceived', () {
     testWidgets('requests focus when the editor can receive focus',
         (tester) async {

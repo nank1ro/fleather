@@ -1,5 +1,5 @@
 import 'package:flutter/services.dart';
-import 'package:parchment_delta/parchment_delta.dart';
+import 'package:parchment/parchment.dart';
 
 /// Encapsulates clipboard data
 ///
@@ -20,6 +20,33 @@ class FleatherClipboardData {
   bool get isEmpty => !hasPlainText && !hasDelta;
 }
 
+/// Applies a clipboard read to a selection. An optional `deletion` replaces
+/// the usual contiguous selection deletion. It is a delta of retains and
+/// deletes over the current document. Insertion uses the mapped selection start.
+typedef ApplyClipboardPaste = void Function(
+  FleatherClipboardData data,
+  TextSelection selection, {
+  Delta? deletion,
+});
+
+/// Deletes the selected ranges in [selection] using Parchment's delete rules.
+Delta deletePasteSelection(ParchmentDocument document, Delta selection) {
+  final ranges = <TextRange>[];
+  var offset = 0;
+  for (final op in selection.toList()) {
+    final end = offset + op.length;
+    if (op.isDelete) ranges.add(TextRange(start: offset, end: end));
+    offset = end;
+  }
+
+  // Later deletions leave the offsets of the earlier ranges intact.
+  var change = Delta();
+  for (final range in ranges.reversed) {
+    change = change.compose(document.delete(range.start, range.end - range.start));
+  }
+  return change;
+}
+
 /// An abstract class for getting and setting data to clipboard
 abstract class ClipboardManager {
   const ClipboardManager();
@@ -27,6 +54,16 @@ abstract class ClipboardManager {
   Future<void> setData(FleatherClipboardData data);
 
   Future<FleatherClipboardData?> getData();
+
+  /// Reads the clipboard and applies its contents synchronously once ready.
+  /// Override to track the selection while the read is pending.
+  Future<void> readForPaste(
+    TextSelection selection,
+    ApplyClipboardPaste apply,
+  ) async {
+    final data = await getData();
+    if (data != null && !data.isEmpty) apply(data, selection);
+  }
 }
 
 /// A [ClipboardManager] which only handles reading and setting

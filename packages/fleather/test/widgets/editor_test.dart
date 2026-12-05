@@ -12,10 +12,61 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../testing.dart';
 
+class _MappedPasteClipboard extends PlainTextClipboardManager {
+  _MappedPasteClipboard(this.data, this.deletion);
+
+  final FleatherClipboardData data;
+  final Delta deletion;
+
+  @override
+  Future<void> readForPaste(
+    TextSelection selection,
+    ApplyClipboardPaste apply,
+  ) async {
+    apply(data, selection, deletion: deletion);
+  }
+}
+
+class _KeepSelectedText extends DeleteRule {
+  const _KeepSelectedText();
+
+  @override
+  Delta apply(Delta document, int index, int length) => Delta();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('$RawEditor', () {
+    testWidgets('sends the supplied composing range with updated text',
+        (tester) async {
+      final editor = EditorSandBox(
+        tester: tester,
+        document: ParchmentDocument.fromDelta(Delta()..insert('2\n')),
+        autofocus: true,
+      );
+      await editor.pump();
+      await editor.updateSelection(base: 1, extent: 1);
+      final raw = tester.state<RawEditorState>(find.byType(RawEditor));
+      raw.updateEditingValueWithDeltas([
+        const TextEditingDeltaInsertion(
+          oldText: '2\n',
+          textInserted: 'ni',
+          insertionOffset: 1,
+          selection: TextSelection.collapsed(offset: 3),
+          composing: TextRange(start: 1, end: 3),
+        ),
+      ]);
+
+      // Compose directly so the editor has not sent a controller update yet.
+      editor.document.compose(Delta()..insert('A\n'), ChangeSource.remote);
+      const shifted = TextRange(start: 3, end: 5);
+      raw.updateRemoteValueIfNeeded(composing: shifted);
+      expect(raw.currentTextEditingValue?.text, 'A\n2ni\n');
+      expect(raw.currentTextEditingValue?.composing, shifted);
+      await tester.pumpAndSettle(throttleDuration);
+    });
+
     testWidgets('Scrolls to reveal the cursor when keyboard pops up',
         (tester) async {
       final delta = Delta();
@@ -54,6 +105,87 @@ void main() {
                   renderEditor.paintOffset),
           isTrue);
       tester.view.viewInsets = FakeViewPadding.zero;
+    });
+
+    testWidgets('can skip scheduling or running a caret reveal',
+        (tester) async {
+      final document = ParchmentDocument.fromDelta(
+          Delta()..insert(List.filled(30, 'Test\n').join()));
+      final controller = FleatherController(document: document);
+      final scrollController = ScrollController();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+      var skipCaretReveal = false;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 100,
+            child: FleatherEditor(
+              controller: controller,
+              scrollController: scrollController,
+              autofocus: true,
+              skipCaretReveal: () => skipCaretReveal,
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final end = TextSelection.collapsed(offset: document.length - 1);
+
+      skipCaretReveal = true;
+      controller.updateSelection(end);
+      skipCaretReveal = false;
+      await tester.pumpAndSettle();
+      expect(scrollController.offset, 0,
+          reason: 'the skipped change should not schedule a reveal');
+
+      controller.updateSelection(end);
+      skipCaretReveal = true;
+      await tester.pumpAndSettle();
+      expect(scrollController.offset, 0,
+          reason: 'the queued reveal should check the hook again');
+
+      skipCaretReveal = false;
+      controller.updateSelection(end);
+      await tester.pumpAndSettle();
+      expect(scrollController.offset, greaterThan(0));
+    });
+
+    testWidgets('cancels the active caret reveal at its current scroll offset',
+        (tester) async {
+      final document = ParchmentDocument.fromDelta(
+          Delta()..insert(List.filled(30, 'Test\n').join()));
+      final controller = FleatherController(document: document);
+      final scrollController = ScrollController();
+      final key = GlobalKey<EditorState>();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 100,
+            child: FleatherEditor(
+              editorKey: key,
+              controller: controller,
+              scrollController: scrollController,
+              autofocus: true,
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      controller.updateSelection(
+          TextSelection.collapsed(offset: document.length - 1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 30));
+      final offset = scrollController.offset;
+      expect(offset, greaterThan(0));
+      expect(offset, lessThan(scrollController.position.maxScrollExtent));
+
+      key.currentState!.cancelCaretReveal();
+      await tester.pumpAndSettle();
+      expect(scrollController.offset, offset);
     });
 
     // Sentry NOTES-CALCULATOR-EM: the selection overlay's scroll update asked
@@ -1030,6 +1162,158 @@ void main() {
         Delta()..insert('abcTitle\nxdef\n'),
       );
 
+      await tester.pumpAndSettle(throttleDuration);
+    });
+
+    testWidgets('Rich paste repairs line style at the mapped insertion',
+        (tester) async {
+      final editor = EditorSandBox(
+        tester: tester,
+        document: ParchmentDocument.fromDelta(
+          Delta()
+            ..insert('0123456789abc')
+            ..insert('\n', {'heading': 1}),
+        ),
+        autofocus: true,
+        clipboardManager: _MappedPasteClipboard(
+          FleatherClipboardData(
+            delta: Delta()
+              ..insert('x')
+              ..insert('\n', {'heading': 2}),
+          ),
+          Delta()..delete(12),
+        ),
+      );
+      await editor.pump();
+      await editor.updateSelection(base: 13, extent: 13);
+
+      await sendPasteIntent(tester);
+      expect(
+        editor.document.collectStyle(0, 0).get(ParchmentAttribute.heading),
+        ParchmentAttribute.h1,
+      );
+      expect(editor.document.toPlainText(), 'cx\n\n');
+      expect(editor.controller.selection.extentOffset, 3);
+
+      await tester.pumpAndSettle(throttleDuration);
+    });
+
+    for (final rich in [true, false]) {
+      testWidgets('Mapped paste keeps the prefix heading (rich: $rich)',
+          (tester) async {
+        final editor = EditorSandBox(
+          tester: tester,
+          document: ParchmentDocument.fromDelta(
+            Delta()
+              ..insert('Title')
+              ..insert('\n', {'heading': 1})
+              ..insert('body\n'),
+          ),
+          autofocus: true,
+          clipboardManager: _MappedPasteClipboard(
+            rich
+                ? FleatherClipboardData(delta: Delta()..insert('x\ny'))
+                : FleatherClipboardData(plainText: 'x'),
+            Delta()
+              ..retain(rich ? 2 : 5)
+              ..delete(rich ? 6 : 3),
+          ),
+        );
+        await editor.pump();
+        final start = rich ? 2 : 5;
+        await editor.updateSelection(base: start, extent: start);
+
+        await sendPasteIntent(tester);
+        expect(
+          editor.document.collectStyle(0, 0).get(ParchmentAttribute.heading),
+          ParchmentAttribute.h1,
+        );
+        expect(editor.document.toPlainText(),
+            rich ? 'Tix\nydy\n' : 'Titlexdy\n');
+        await tester.pumpAndSettle(throttleDuration);
+      });
+    }
+
+    testWidgets('Mapped rich paste keeps a plain remainder after a list item',
+        (tester) async {
+      final editor = EditorSandBox(
+        tester: tester,
+        document: ParchmentDocument.fromDelta(
+          Delta()
+            ..insert('Item')
+            ..insert('\n', {'block': 'ul'})
+            ..insert('body\n'),
+        ),
+        autofocus: true,
+        clipboardManager: _MappedPasteClipboard(
+          FleatherClipboardData(delta: Delta()..insert('x\ny')),
+          Delta()
+            ..retain(4)
+            ..delete(2),
+        ),
+      );
+      await editor.pump();
+      await editor.updateSelection(base: 4, extent: 4);
+
+      await sendPasteIntent(tester);
+      expect(
+        editor.document.toDelta(),
+        Delta()
+          ..insert('Itemx')
+          ..insert('\n', {'block': 'ul'})
+          ..insert('yody\n'),
+      );
+      await tester.pumpAndSettle(throttleDuration);
+    });
+
+    testWidgets('Mapped plain paste uses the document delete rules',
+        (tester) async {
+      final editor = EditorSandBox(
+        tester: tester,
+        document: ParchmentDocument.fromDelta(
+          Delta()..insert('Memo\n'),
+          heuristics: ParchmentHeuristics(
+            formatRules: ParchmentHeuristics.fallback.formatRules,
+            insertRules: ParchmentHeuristics.fallback.insertRules,
+            deleteRules: const [_KeepSelectedText()],
+          ),
+        ),
+        autofocus: true,
+        clipboardManager: _MappedPasteClipboard(
+          FleatherClipboardData(plainText: 'X'),
+          Delta()
+            ..retain(1)
+            ..delete(2),
+        ),
+      );
+      await editor.pump();
+      await editor.updateSelection(base: 1, extent: 1);
+
+      await sendPasteIntent(tester);
+      expect(editor.document.toPlainText(), 'MXemo\n');
+      await tester.pumpAndSettle(throttleDuration);
+    });
+
+    testWidgets('Mapped paste with no deletion keeps pending inline styles',
+        (tester) async {
+      final editor = EditorSandBox(
+        tester: tester,
+        document: ParchmentDocument.fromDelta(Delta()..insert('Memo\n')),
+        autofocus: true,
+        clipboardManager: _MappedPasteClipboard(
+          FleatherClipboardData(plainText: 'X'),
+          Delta(),
+        ),
+      );
+      await editor.pump();
+      await editor.updateSelection(base: 4, extent: 4);
+      editor.controller.formatSelection(ParchmentAttribute.bold);
+
+      await sendPasteIntent(tester);
+      expect(
+        editor.document.collectStyle(4, 1).contains(ParchmentAttribute.bold),
+        isTrue,
+      );
       await tester.pumpAndSettle(throttleDuration);
     });
 

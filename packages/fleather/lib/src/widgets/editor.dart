@@ -99,6 +99,20 @@ Widget defaultFleatherEmbedBuilder(BuildContext context, EmbedNode node) {
       'embedBuilder property of FleatherEditor or FleatherField widgets.');
 }
 
+/// When supplied, `documentChange` is composed verbatim. It must include any
+/// required formatting and adjustments to satisfy the document model.
+/// The platform delta supplies the resulting text, selection, and composing.
+typedef MappedTextEditingDelta = ({
+  TextEditingDelta delta,
+  Delta? documentChange,
+});
+
+typedef TextEditingDeltaMapper = MappedTextEditingDelta? Function(
+  TextEditingDelta delta,
+  ValueGetter<TextEditingValue> current, {
+  required bool startsBatch,
+});
+
 /// Widget for editing rich text documents.
 class FleatherEditor extends StatefulWidget {
   /// Controller object which establishes a link between a rich text document
@@ -310,6 +324,16 @@ class FleatherEditor extends StatefulWidget {
 
   final TextSelectionControls? textSelectionControls;
 
+  /// Maps each platform delta before checking its range. The mapper can
+  /// carry its position mapping across deltas until `startsBatch` is true.
+  /// Supply a document change to apply several edits as one undoable change.
+  /// Return null to discard the delta and resend the current editing state.
+  final TextEditingDeltaMapper? mapTextEditingDelta;
+
+  /// Returns true to suppress automatic caret reveals. Checked before an
+  /// editing change schedules a reveal and before any queued reveal runs.
+  final bool Function()? skipCaretReveal;
+
   const FleatherEditor(
       {super.key,
       required this.controller,
@@ -340,7 +364,9 @@ class FleatherEditor extends StatefulWidget {
       this.contextMenuBuilder = defaultContextMenuBuilder,
       this.embedBuilder = defaultFleatherEmbedBuilder,
       this.linkActionPickerDelegate = defaultLinkActionPickerDelegate,
-      this.textSelectionControls});
+      this.textSelectionControls,
+      this.mapTextEditingDelta,
+      this.skipCaretReveal});
 
   @override
   State<FleatherEditor> createState() => _FleatherEditorState();
@@ -493,6 +519,8 @@ class _FleatherEditorState extends State<FleatherEditor>
     Widget child = RawEditor(
       key: editableTextKey,
       controller: widget.controller,
+      mapTextEditingDelta: widget.mapTextEditingDelta,
+      skipCaretReveal: widget.skipCaretReveal,
       focusNode: widget.focusNode,
       scrollController: widget.scrollController,
       scrollable: widget.scrollable,
@@ -598,6 +626,8 @@ class RawEditor extends StatefulWidget {
   const RawEditor({
     super.key,
     required this.controller,
+    this.mapTextEditingDelta,
+    this.skipCaretReveal,
     this.focusNode,
     this.scrollController,
     this.scrollable = true,
@@ -641,6 +671,12 @@ class RawEditor extends StatefulWidget {
 
   /// Controls the document being edited.
   final FleatherController controller;
+
+  /// Maps platform text editing deltas. See [FleatherEditor.mapTextEditingDelta].
+  final TextEditingDeltaMapper? mapTextEditingDelta;
+
+  /// Suppresses automatic caret reveal. See [FleatherEditor.skipCaretReveal].
+  final bool Function()? skipCaretReveal;
 
   /// Controls whether this editor has keyboard focus.
   final FocusNode? focusNode;
@@ -929,6 +965,9 @@ abstract class EditorState extends State<RawEditor>
   void hideMagnifier();
 
   void requestKeyboard();
+
+  /// Stops the caret reveal on the editor's own scroll controller.
+  void cancelCaretReveal();
 }
 
 // TODO: apply styling and color to spelling suggestion
@@ -1324,12 +1363,20 @@ class RawEditorState extends EditorState
     if (!selection.isValid) {
       return;
     }
-    // Snapshot the input before using `await`.
-    // See https://github.com/flutter/flutter/issues/11427
-    final data = await widget.clipboardManager.getData();
-    if (data == null || data.isEmpty) {
-      return;
-    }
+    await widget.clipboardManager.readForPaste(
+      selection,
+      (data, selection, {deletion}) =>
+          _pasteClipboardData(data, selection, cause, deletion),
+    );
+  }
+
+  void _pasteClipboardData(
+    FleatherClipboardData data,
+    TextSelection selection,
+    SelectionChangedCause cause,
+    Delta? deletion,
+  ) {
+    if (!mounted || widget.readOnly) return;
 
     // The document may have shrunk while awaiting the clipboard round-trip
     // above (e.g. a concurrent buffer-sync or undo compose). The `selection`
@@ -1345,6 +1392,29 @@ class RawEditorState extends EditorState
         math.min(selection.baseOffset, selection.extentOffset), maxOffset);
     final int end = math.min(
         math.max(selection.baseOffset, selection.extentOffset), maxOffset);
+
+    final document = controller.document;
+    var insertion = start;
+    Delta? pasteDeletion;
+    ParchmentStyle? mappedPrefixStyle;
+    if (deletion != null) {
+      final scratch = data.hasDelta
+          ? ParchmentDocument.fromDelta(document.toDelta().compose(deletion))
+          : document.copy();
+      try {
+        pasteDeletion = data.hasDelta
+            ? deletion
+            : deletePasteSelection(scratch, deletion);
+        insertion = pasteDeletion.transformPosition(start);
+        if (data.hasDelta && scratch.lookupLine(insertion).offset > 0) {
+          mappedPrefixStyle = document.lookupLine(start).offset > 0
+              ? document.collectStyle(start, 0)
+              : scratch.collectStyle(insertion, 0);
+        }
+      } finally {
+        scratch.close();
+      }
+    }
 
     if (data.hasDelta) {
       final clip = data.delta!;
@@ -1365,8 +1435,6 @@ class RawEditorState extends EditorState
       //
       // Both are repaired after the compose with O(1) line-scope formats, so
       // snapshot what the compose is about to overwrite first.
-      final pastesMidLine = controller.document.lookupLine(start).offset > 0;
-      final targetLineStyle = controller.document.collectStyle(start, 0);
       final documentBeforePaste = controller.document.toDelta();
       final ops = clip.toList();
       final clipHasLineBreak = ops
@@ -1375,25 +1443,35 @@ class RawEditorState extends EditorState
       final clipIsUnterminated =
           !(lastData is String && lastData.endsWith('\n'));
 
-      Delta pasteDelta = Delta();
-      pasteDelta.retain(start);
-      pasteDelta.delete(end - start);
-      pasteDelta = pasteDelta.concat(clip);
+      ParchmentStyle? prefixStyle;
+      if (clipHasLineBreak) {
+        prefixStyle = mappedPrefixStyle;
+        if (deletion == null && document.lookupLine(start).offset > 0) {
+          prefixStyle = document.collectStyle(start, 0);
+        }
+      }
+      final target = Delta()..retain(insertion);
+      if (deletion == null) target.delete(end - start);
+      final replacement = target.concat(clip);
+      final pasteDelta = pasteDeletion?.compose(replacement) ?? replacement;
 
       // Place the caret after the pasted content, derived from the paste
       // delta itself rather than letting `compose` transform the
       // controller's own selection — that selection may have been moved by
       // the concurrent edit above, which would drop the caret at the wrong
       // place.
-      final caret = pasteDelta.transformPosition(end, force: true);
+      final caret = replacement.transformPosition(
+        deletion == null ? end : insertion,
+        force: true,
+      );
       controller.compose(pasteDelta,
           selection: TextSelection.collapsed(offset: caret),
           source: ChangeSource.local);
 
-      if (pastesMidLine && clipHasLineBreak) {
+      if (prefixStyle != null) {
         // The prefix the user never copied keeps its own line style instead
         // of inheriting the clip's first line.
-        _restoreLineStyle(start, targetLineStyle);
+        _restoreLineStyle(insertion, prefixStyle);
       }
       if (clipIsUnterminated && clipHasLineBreak) {
         // The remainder line was just started by a pasted '\n', so reset it
@@ -1437,11 +1515,18 @@ class RawEditorState extends EditorState
       // the same as typing '# ' at the start of an existing non-empty line
       // does today. Only pasting onto an empty line (e.g. the app's default
       // `{heading: 1}` first line — the reported bug) is covered/tested.
-      if (end > start) {
+      var caret = insertion;
+      if (pasteDeletion != null) {
+        if (pasteDeletion.isNotEmpty) {
+          controller.composeInputChange(
+            pasteDeletion,
+            TextSelection.collapsed(offset: caret),
+          );
+        }
+      } else if (end > start) {
         controller.replaceText(start, end - start, '',
             selection: TextSelection.collapsed(offset: start));
       }
-      var caret = start;
       final lines = data.plainText!.split('\n');
       final headingMarker = RegExp(r'^(#{1,6})\s');
       for (var i = 0; i < lines.length; i++) {
@@ -1672,7 +1757,9 @@ class RawEditorState extends EditorState
   }
 
   void _didChangeTextEditingValue() {
-    _showCaretOnScreen();
+    if (widget.skipCaretReveal?.call() != true) {
+      _showCaretOnScreen();
+    }
     updateRemoteValueIfNeeded();
     _cursorController.startOrStopCursorTimerIfNeeded(
         _hasFocus, widget.controller.selection);
@@ -1799,6 +1886,24 @@ class RawEditorState extends EditorState
   static const Curve _caretAnimationCurve = Curves.fastOutSlowIn;
 
   bool _showCaretOnScreenScheduled = false;
+  ScrollActivity? _caretScroll;
+
+  // ScrollPosition does not expose a handle for cancelling one animation.
+  // Read its activity by identity so a drag or a later scroll can continue.
+  ScrollActivity? _scrollActivity(ScrollPosition position) =>
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      position.activity;
+
+  @override
+  void cancelCaretReveal() {
+    final caretScroll = _caretScroll;
+    _caretScroll = null;
+    if (caretScroll == null || !_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (identical(caretScroll, _scrollActivity(position))) {
+      position.jumpTo(position.pixels);
+    }
+  }
 
   void _showCaretOnScreen([bool withAnimation = true]) {
     if (!_hasFocus ||
@@ -1812,10 +1917,13 @@ class RawEditorState extends EditorState
     SchedulerBinding.instance.addPostFrameCallback((Duration _) {
       _showCaretOnScreenScheduled = false;
 
-      if (!mounted) {
+      if (!mounted || widget.skipCaretReveal?.call() == true) {
         return;
       }
 
+      final position = widget.scrollable ? _scrollController.position : null;
+      final previousActivity =
+          position == null ? null : _scrollActivity(position);
       final localRect =
           renderEditor.getLocalRectForCaret(textEditingValue.selection.extent);
       final editorRect = Rect.fromLTWH(
@@ -1846,6 +1954,12 @@ class RawEditorState extends EditorState
             _scrollController.jumpTo(
                 math.min(offset, _scrollController.position.maxScrollExtent));
           }
+        }
+      }
+      if (position != null) {
+        final activity = _scrollActivity(position);
+        if (activity is DrivenScrollActivity && activity != previousActivity) {
+          _caretScroll = activity;
         }
       }
     });
