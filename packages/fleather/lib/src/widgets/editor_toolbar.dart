@@ -85,7 +85,7 @@ class UndoRedoButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-        animation: Listenable.merge([controller, controller.historyState]),
+        animation: controller.historyState,
         builder: (context, child) {
           final icon =
               _variant == _UndoRedoButtonVariant.undo ? Icons.undo : Icons.redo;
@@ -129,13 +129,20 @@ class LinkStyleButton extends StatefulWidget {
 }
 
 class _LinkStyleButtonState extends State<LinkStyleButton> {
+  late bool _isEnabled;
+
+  bool get _hasSelection => !widget.controller.selection.isCollapsed;
+
   void _didChangeSelection() {
-    setState(() {});
+    final isEnabled = _hasSelection;
+    if (isEnabled == _isEnabled) return;
+    setState(() => _isEnabled = isEnabled);
   }
 
   @override
   void initState() {
     super.initState();
+    _isEnabled = _hasSelection;
     widget.controller.addListener(_didChangeSelection);
   }
 
@@ -145,6 +152,7 @@ class _LinkStyleButtonState extends State<LinkStyleButton> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_didChangeSelection);
       widget.controller.addListener(_didChangeSelection);
+      _isEnabled = _hasSelection;
     }
   }
 
@@ -157,8 +165,7 @@ class _LinkStyleButtonState extends State<LinkStyleButton> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isEnabled = !widget.controller.selection.isCollapsed;
-    final pressedHandler = isEnabled ? () => _openLinkDialog(context) : null;
+    final pressedHandler = _isEnabled ? () => _openLinkDialog(context) : null;
     return FLIconButton(
       highlightElevation: 0,
       hoverElevation: 0,
@@ -166,7 +173,7 @@ class _LinkStyleButtonState extends State<LinkStyleButton> {
       icon: Icon(
         widget.icon ?? Icons.link,
         size: 18,
-        color: isEnabled ? theme.iconTheme.color : theme.disabledColor,
+        color: _isEnabled ? theme.iconTheme.color : theme.disabledColor,
       ),
       fillColor: Theme.of(context).canvasColor,
       onPressed: pressedHandler,
@@ -268,18 +275,32 @@ class ToggleStyleButton extends StatefulWidget {
 }
 
 class _ToggleStyleButtonState extends State<ToggleStyleButton> {
-  late bool _isToggled;
+  late ({bool toggled, bool enabled}) _buttonState;
 
-  ParchmentStyle get _selectionStyle => widget.controller.getSelectionStyle();
+  ({bool toggled, bool enabled}) _readButtonState() {
+    final style = widget.controller.getSelectionStyle();
+    final attribute = widget.attribute;
+    // Inside a code block, only its own toggle stays enabled.
+    // TODO: Add code block checks to heading and embed buttons as well.
+    final inCodeBlock = style.containsSame(ParchmentAttribute.block.code);
+    return (
+      toggled: attribute.isUnset
+          ? !style.contains(attribute)
+          : style.containsSame(attribute),
+      enabled: !inCodeBlock || attribute == ParchmentAttribute.block.code,
+    );
+  }
 
   void _didChangeEditingValue() {
-    setState(() => _checkIsToggled());
+    final state = _readButtonState();
+    if (state == _buttonState) return;
+    setState(() => _buttonState = state);
   }
 
   @override
   void initState() {
     super.initState();
-    _checkIsToggled();
+    _buttonState = _readButtonState();
     widget.controller.addListener(_didChangeEditingValue);
   }
 
@@ -289,7 +310,10 @@ class _ToggleStyleButtonState extends State<ToggleStyleButton> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_didChangeEditingValue);
       widget.controller.addListener(_didChangeEditingValue);
-      _checkIsToggled();
+    }
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.attribute != widget.attribute) {
+      _buttonState = _readButtonState();
     }
   }
 
@@ -301,20 +325,12 @@ class _ToggleStyleButtonState extends State<ToggleStyleButton> {
 
   @override
   Widget build(BuildContext context) {
-    // If the cursor is currently inside a code block we disable all
-    // toggle style buttons (except the code block button itself) since there
-    // is no point in applying styles to a unformatted block of text.
-    // TODO: Add code block checks to heading and embed buttons as well.
-    final isInCodeBlock =
-        _selectionStyle.containsSame(ParchmentAttribute.block.code);
-    final isEnabled =
-        !isInCodeBlock || widget.attribute == ParchmentAttribute.block.code;
     return widget.childBuilder(context, widget.attribute, widget.icon,
-        _isToggled, isEnabled ? _toggleAttribute : null);
+        _buttonState.toggled, _buttonState.enabled ? _toggleAttribute : null);
   }
 
   void _toggleAttribute() {
-    if (_isToggled) {
+    if (_buttonState.toggled) {
       if (!widget.attribute.isUnset) {
         widget.controller.formatSelection(widget.attribute.unset);
       }
@@ -322,14 +338,6 @@ class _ToggleStyleButtonState extends State<ToggleStyleButton> {
       widget.controller.formatSelection(widget.attribute);
     }
     FleatherToolbar._of(context).requestKeyboard();
-  }
-
-  void _checkIsToggled() {
-    if (widget.attribute.isUnset) {
-      _isToggled = !_selectionStyle.contains(widget.attribute);
-    } else {
-      _isToggled = _selectionStyle.containsSame(widget.attribute);
-    }
   }
 }
 
@@ -395,14 +403,16 @@ class _ColorButtonState extends State<ColorButton> {
 
   late Color? _value;
 
-  ParchmentStyle get _selectionStyle => widget.controller.getSelectionStyle();
+  Color? get _selectionColor {
+    final value =
+        widget.controller.getSelectionStyle().get(widget.attributeKey)?.value;
+    return value == null ? null : Color(value);
+  }
 
   void _didChangeEditingValue() {
-    setState(() {
-      final selectionColor = _selectionStyle.get(widget.attributeKey);
-      _value =
-          selectionColor?.value != null ? Color(selectionColor!.value!) : null;
-    });
+    final value = _selectionColor;
+    if (value == _value) return;
+    setState(() => _value = value);
   }
 
   Future<Color?> _defaultPickColor(
@@ -432,9 +442,7 @@ class _ColorButtonState extends State<ColorButton> {
   @override
   void initState() {
     super.initState();
-    final selectionColor = _selectionStyle.get(widget.attributeKey);
-    _value =
-        selectionColor?.value != null ? Color(selectionColor!.value!) : null;
+    _value = _selectionColor;
     widget.controller.addListener(_didChangeEditingValue);
   }
 
@@ -444,9 +452,10 @@ class _ColorButtonState extends State<ColorButton> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_didChangeEditingValue);
       widget.controller.addListener(_didChangeEditingValue);
-      final selectionColor = _selectionStyle.get(widget.attributeKey);
-      _value =
-          selectionColor?.value != null ? Color(selectionColor!.value!) : null;
+    }
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.attributeKey != widget.attributeKey) {
+      _value = _selectionColor;
     }
   }
 
@@ -588,22 +597,22 @@ Map<ParchmentAttribute<int>, String> _headingToText(BuildContext context) {
 class _SelectHeadingButtonState extends State<SelectHeadingButton> {
   static double buttonHeight = 32;
 
-  ParchmentAttribute<int>? current;
+  late ParchmentAttribute<int> current;
 
-  ParchmentStyle get selectionStyle => widget.controller.getSelectionStyle();
+  ParchmentAttribute<int> get _selectionHeading =>
+      widget.controller.getSelectionStyle().get(ParchmentAttribute.heading) ??
+      ParchmentAttribute.heading.unset;
 
   void _didChangeEditingValue() {
-    setState(() {
-      current = selectionStyle.get(ParchmentAttribute.heading) ??
-          ParchmentAttribute.heading.unset;
-    });
+    final heading = _selectionHeading;
+    if (heading == current) return;
+    setState(() => current = heading);
   }
 
   @override
   void initState() {
     super.initState();
-    current = selectionStyle.get(ParchmentAttribute.heading) ??
-        ParchmentAttribute.heading.unset;
+    current = _selectionHeading;
     widget.controller.addListener(_didChangeEditingValue);
   }
 
@@ -613,8 +622,7 @@ class _SelectHeadingButtonState extends State<SelectHeadingButton> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_didChangeEditingValue);
       widget.controller.addListener(_didChangeEditingValue);
-      current = selectionStyle.get(ParchmentAttribute.heading) ??
-          ParchmentAttribute.heading.unset;
+      current = _selectionHeading;
     }
   }
 
@@ -751,15 +759,23 @@ class IndentationButton extends StatefulWidget {
 }
 
 class _IndentationButtonState extends State<IndentationButton> {
+  late bool _isEnabled;
+
   ParchmentStyle get _selectionStyle => widget.controller.getSelectionStyle();
 
+  bool get _canIndent =>
+      !_selectionStyle.containsSame(ParchmentAttribute.block.code);
+
   void _didChangeEditingValue() {
-    setState(() {});
+    final isEnabled = _canIndent;
+    if (isEnabled == _isEnabled) return;
+    setState(() => _isEnabled = isEnabled);
   }
 
   @override
   void initState() {
     super.initState();
+    _isEnabled = _canIndent;
     widget.controller.addListener(_didChangeEditingValue);
   }
 
@@ -769,6 +785,7 @@ class _IndentationButtonState extends State<IndentationButton> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_didChangeEditingValue);
       widget.controller.addListener(_didChangeEditingValue);
+      _isEnabled = _canIndent;
     }
   }
 
@@ -780,10 +797,8 @@ class _IndentationButtonState extends State<IndentationButton> {
 
   @override
   Widget build(BuildContext context) {
-    final isEnabled =
-        !_selectionStyle.containsSame(ParchmentAttribute.block.code);
     final theme = Theme.of(context);
-    final iconColor = isEnabled ? theme.iconTheme.color : theme.disabledColor;
+    final iconColor = _isEnabled ? theme.iconTheme.color : theme.disabledColor;
     return FLIconButton(
       highlightElevation: 0,
       hoverElevation: 0,
@@ -795,7 +810,7 @@ class _IndentationButtonState extends State<IndentationButton> {
           size: 18,
           color: iconColor),
       fillColor: theme.canvasColor,
-      onPressed: isEnabled
+      onPressed: _isEnabled
           ? () {
               final indentLevel =
                   _selectionStyle.get(ParchmentAttribute.indent)?.value ?? 0;

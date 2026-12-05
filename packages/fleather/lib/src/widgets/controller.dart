@@ -49,8 +49,7 @@ class FleatherController extends ChangeNotifier {
   /// Whether undo and redo are currently available.
   ///
   /// Notifies only when [canUndo] or [canRedo] changes, including when a
-  /// throttled history snapshot lands after the edit that caused it. Listen to
-  /// this together with the controller to keep undo/redo UI up to date.
+  /// throttled history snapshot lands after the edit that caused it.
   ValueListenable<({bool canUndo, bool canRedo})> get historyState =>
       _historyState;
   final _historyState = ValueNotifier<({bool canUndo, bool canRedo})>(
