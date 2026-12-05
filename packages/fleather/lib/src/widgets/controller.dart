@@ -363,21 +363,27 @@ class FleatherController extends ChangeNotifier {
   /// this method should only be called between frames, e.g. in response to user
   /// actions, not during the build, layout, or paint phases.
   void clear({bool closeDocument = true}) {
-    _throttleTimer?.cancel();
     _toggledStyles = ParchmentStyle();
     _selection = const TextSelection.collapsed(offset: 0);
-    _autoFormats.cancelActive();
     if (closeDocument) {
       document.close();
     }
     _document = ParchmentDocument();
+    resetHistory();
+    notifyListeners();
+  }
+
+  /// Starts undo and redo at the current document without changing selection
+  /// or pending inline styles.
+  void resetHistory() {
+    _throttleTimer?.cancel();
+    _autoFormats.cancelActive();
     _history = HistoryStack.doc(document);
     _throttledPush = _throttle(
       duration: throttleDuration,
       function: _pushHistory,
     );
     _syncHistoryState();
-    notifyListeners();
   }
 
   void _pushHistory(Delta state) {

@@ -92,10 +92,13 @@ mixin RawEditorStateTextInputClientMixin on EditorState
   /// [selection].
   ///
   /// This method may not actually send an update to native side if it thinks
-  /// remote value is up to date or identical.
-  void updateRemoteValueIfNeeded() => _updateRemoteValue();
+  /// remote value is up to date or identical. When applying an external edit
+  /// during composition, supply the mapped range after updating the document
+  /// and selection, before delivering the controller's change notification.
+  void updateRemoteValueIfNeeded({TextRange? composing}) =>
+      _updateRemoteValue(composing: composing);
 
-  void _updateRemoteValue({bool force = false}) {
+  void _updateRemoteValue({bool force = false, TextRange? composing}) {
     if (!hasConnection) return;
 
     final value = textEditingValue;
@@ -106,7 +109,7 @@ mixin RawEditorStateTextInputClientMixin on EditorState
     // It is important to prevent excessive remote updates as it can cause
     // race conditions.
     var actualValue = value.copyWith(
-      composing: _lastKnownRemoteTextEditingValue?.composing,
+      composing: composing ?? _lastKnownRemoteTextEditingValue?.composing,
     );
 
     if (!force && actualValue == _lastKnownRemoteTextEditingValue) return;

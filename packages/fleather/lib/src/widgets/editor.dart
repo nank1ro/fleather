@@ -1363,12 +1363,20 @@ class RawEditorState extends EditorState
     if (!selection.isValid) {
       return;
     }
-    // Snapshot the input before using `await`.
-    // See https://github.com/flutter/flutter/issues/11427
-    final data = await widget.clipboardManager.getData();
-    if (data == null || data.isEmpty) {
-      return;
-    }
+    await widget.clipboardManager.readForPaste(
+      selection,
+      (data, selection, {deletion}) =>
+          _pasteClipboardData(data, selection, cause, deletion),
+    );
+  }
+
+  void _pasteClipboardData(
+    FleatherClipboardData data,
+    TextSelection selection,
+    SelectionChangedCause cause,
+    Delta? deletion,
+  ) {
+    if (!mounted || widget.readOnly) return;
 
     // The document may have shrunk while awaiting the clipboard round-trip
     // above (e.g. a concurrent buffer-sync or undo compose). The `selection`
@@ -1384,6 +1392,29 @@ class RawEditorState extends EditorState
         math.min(selection.baseOffset, selection.extentOffset), maxOffset);
     final int end = math.min(
         math.max(selection.baseOffset, selection.extentOffset), maxOffset);
+
+    final document = controller.document;
+    var insertion = start;
+    Delta? pasteDeletion;
+    ParchmentStyle? mappedPrefixStyle;
+    if (deletion != null) {
+      final scratch = data.hasDelta
+          ? ParchmentDocument.fromDelta(document.toDelta().compose(deletion))
+          : document.copy();
+      try {
+        pasteDeletion = data.hasDelta
+            ? deletion
+            : deletePasteSelection(scratch, deletion);
+        insertion = pasteDeletion.transformPosition(start);
+        if (data.hasDelta && scratch.lookupLine(insertion).offset > 0) {
+          mappedPrefixStyle = document.lookupLine(start).offset > 0
+              ? document.collectStyle(start, 0)
+              : scratch.collectStyle(insertion, 0);
+        }
+      } finally {
+        scratch.close();
+      }
+    }
 
     if (data.hasDelta) {
       final clip = data.delta!;
@@ -1404,8 +1435,6 @@ class RawEditorState extends EditorState
       //
       // Both are repaired after the compose with O(1) line-scope formats, so
       // snapshot what the compose is about to overwrite first.
-      final pastesMidLine = controller.document.lookupLine(start).offset > 0;
-      final targetLineStyle = controller.document.collectStyle(start, 0);
       final documentBeforePaste = controller.document.toDelta();
       final ops = clip.toList();
       final clipHasLineBreak = ops
@@ -1414,25 +1443,35 @@ class RawEditorState extends EditorState
       final clipIsUnterminated =
           !(lastData is String && lastData.endsWith('\n'));
 
-      Delta pasteDelta = Delta();
-      pasteDelta.retain(start);
-      pasteDelta.delete(end - start);
-      pasteDelta = pasteDelta.concat(clip);
+      ParchmentStyle? prefixStyle;
+      if (clipHasLineBreak) {
+        prefixStyle = mappedPrefixStyle;
+        if (deletion == null && document.lookupLine(start).offset > 0) {
+          prefixStyle = document.collectStyle(start, 0);
+        }
+      }
+      final target = Delta()..retain(insertion);
+      if (deletion == null) target.delete(end - start);
+      final replacement = target.concat(clip);
+      final pasteDelta = pasteDeletion?.compose(replacement) ?? replacement;
 
       // Place the caret after the pasted content, derived from the paste
       // delta itself rather than letting `compose` transform the
       // controller's own selection — that selection may have been moved by
       // the concurrent edit above, which would drop the caret at the wrong
       // place.
-      final caret = pasteDelta.transformPosition(end, force: true);
+      final caret = replacement.transformPosition(
+        deletion == null ? end : insertion,
+        force: true,
+      );
       controller.compose(pasteDelta,
           selection: TextSelection.collapsed(offset: caret),
           source: ChangeSource.local);
 
-      if (pastesMidLine && clipHasLineBreak) {
+      if (prefixStyle != null) {
         // The prefix the user never copied keeps its own line style instead
         // of inheriting the clip's first line.
-        _restoreLineStyle(start, targetLineStyle);
+        _restoreLineStyle(insertion, prefixStyle);
       }
       if (clipIsUnterminated && clipHasLineBreak) {
         // The remainder line was just started by a pasted '\n', so reset it
@@ -1476,11 +1515,18 @@ class RawEditorState extends EditorState
       // the same as typing '# ' at the start of an existing non-empty line
       // does today. Only pasting onto an empty line (e.g. the app's default
       // `{heading: 1}` first line — the reported bug) is covered/tested.
-      if (end > start) {
+      var caret = insertion;
+      if (pasteDeletion != null) {
+        if (pasteDeletion.isNotEmpty) {
+          controller.composeInputChange(
+            pasteDeletion,
+            TextSelection.collapsed(offset: caret),
+          );
+        }
+      } else if (end > start) {
         controller.replaceText(start, end - start, '',
             selection: TextSelection.collapsed(offset: start));
       }
-      var caret = start;
       final lines = data.plainText!.split('\n');
       final headingMarker = RegExp(r'^(#{1,6})\s');
       for (var i = 0; i < lines.length; i++) {
