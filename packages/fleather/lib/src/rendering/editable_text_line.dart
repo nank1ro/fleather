@@ -754,19 +754,17 @@ class RenderEditableTextLine extends RenderEditableBox {
     final childBaseline = child.getDistanceToBaseline(TextBaseline.alphabetic,
         onlyReal: true);
     final dx = rtl ? edge - gap - child.size.width : edge + gap;
-    final dy = firstBaseline != null && childBaseline != null
-        ? firstBaseline +
-            caret.dy -
-            text.getOffsetForCaret(const TextPosition(offset: 0), Rect.zero).dy -
-            childBaseline
-        : rowCenter - child.size.height / 2;
-    final rowTop =
-        text.size.height - math.max(rowHeight, text.preferredLineHeight);
+    final firstCaret =
+        text.getOffsetForCaret(const TextPosition(offset: 0), Rect.zero);
+    final rowTop = math.max(0.0, caret.dy - firstCaret.dy);
+    final maxTop = text.size.height - child.size.height;
     if (dx >= 0 &&
         dx + child.size.width <= constraints.maxWidth &&
-        dy >= math.max(0, rowTop) &&
-        dy + child.size.height <= text.size.height) {
-      parentData.offset = origin.translate(dx, dy);
+        maxTop >= rowTop) {
+      final baselineTop = firstBaseline != null && childBaseline != null
+          ? firstBaseline + rowTop - childBaseline
+          : rowCenter - child.size.height / 2;
+      parentData.offset = origin.translate(dx, baselineTop.clamp(rowTop, maxTop));
       return Size(
           math.max(text.size.width, dx + child.size.width), text.size.height);
     }
