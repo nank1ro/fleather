@@ -17,6 +17,9 @@ class EditableTextLine extends RenderObjectWidget {
   /// A widget to display before the body.
   final Widget? leading;
 
+  /// A widget to display after the body.
+  final Widget? trailing;
+
   /// The primary rich text content of this widget. Usually [TextLine] widget.
   final Widget body;
 
@@ -50,6 +53,7 @@ class EditableTextLine extends RenderObjectWidget {
     required this.devicePixelRatio,
     this.forceSelectionVisible = false,
     this.leading,
+    this.trailing,
     this.indentWidth = 0.0,
     this.spacing = const VerticalSpacing(),
   });
@@ -141,6 +145,7 @@ class _RenderEditableTextLineElement extends RenderObjectElement {
     super.mount(parent, newSlot);
     _mountChild(widget.leading, TextLineSlot.leading);
     _mountChild(widget.body, TextLineSlot.body);
+    _mountChild(widget.trailing, TextLineSlot.trailing);
   }
 
   void _updateChild(Widget? widget, TextLineSlot slot) {
@@ -160,6 +165,7 @@ class _RenderEditableTextLineElement extends RenderObjectElement {
     assert(widget == newWidget);
     _updateChild(widget.leading, TextLineSlot.leading);
     _updateChild(widget.body, TextLineSlot.body);
+    _updateChild(widget.trailing, TextLineSlot.trailing);
   }
 
   void _updateRenderObject(RenderObject? child, TextLineSlot? slot) {
@@ -169,6 +175,9 @@ class _RenderEditableTextLineElement extends RenderObjectElement {
         break;
       case TextLineSlot.body:
         renderObject.body = child as RenderContentProxyBox?;
+        break;
+      case TextLineSlot.trailing:
+        renderObject.trailing = child as RenderBox?;
         break;
       case null:
         break;
