@@ -33,40 +33,78 @@ void main() {
     });
   }
 
-  testWidgets('a trailing child leaves default RTL text alignment unchanged',
+  testWidgets('a macOS click on passive trailing text places the caret',
       (tester) async {
-    const input = 'سلام';
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final controller = FleatherController(
       document: ParchmentDocument.fromJson([
-        {'insert': input},
-        {'insert': '\n', 'attributes': {'direction': 'rtl'}},
+        {'insert': 'abc def\nnext\n'},
       ]),
     );
     addTearDown(controller.dispose);
-
-    Future<Rect> glyphs(FleatherLineTrailingBuilder? builder) async {
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: FleatherEditor(
-            controller: controller,
-            lineTrailingBuilder: builder,
-          ),
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FleatherEditor(
+          controller: controller,
+          lineTrailingBuilder: (_) => const Text('answer'),
         ),
-      ));
-      final paragraph = tester.renderObject<RenderParagraph>(
-          find.text(input, findRichText: true));
-      return paragraph
-          .getBoxesForSelection(const TextSelection(
-              baseOffset: 0, extentOffset: input.length))
-          .single
-          .toRect()
-          .shift(paragraph.localToGlobal(Offset.zero));
-    }
+      ),
+    ));
+    controller.updateSelection(const TextSelection.collapsed(offset: 9));
+    await tester.pump();
 
-    final before = await glyphs(null);
-    final after = await glyphs((_) => const Text('answer'));
-    expect(after.topLeft, before.topLeft);
+    await tester.tapAt(tester.getCenter(find.text('answer').first),
+        kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(controller.selection.baseOffset, 7);
   });
+
+  for (final (input, attributes) in [
+    ('سلام', {'direction': 'rtl'}),
+    ('abc', {'alignment': 'right'}),
+  ]) {
+    testWidgets('trailing children use the free side for $attributes',
+        (tester) async {
+      final controller = FleatherController(
+        document: ParchmentDocument.fromJson([
+          {'insert': input},
+          {'insert': '\n', 'attributes': attributes},
+        ]),
+      );
+      addTearDown(controller.dispose);
+
+      Future<Rect> glyphs(FleatherLineTrailingBuilder? builder) async {
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: FleatherEditor(
+              controller: controller,
+              lineTrailingBuilder: builder,
+            ),
+          ),
+        ));
+        final paragraph = tester.renderObject<RenderParagraph>(
+            find.text(input, findRichText: true));
+        return paragraph
+            .getBoxesForSelection(TextSelection(
+                baseOffset: 0, extentOffset: input.length))
+            .single
+            .toRect()
+            .shift(paragraph.localToGlobal(Offset.zero));
+      }
+
+      final before = await glyphs(null);
+      final after = await glyphs((_) => const Text('answer'));
+      final answer = tester.getRect(find.text('answer'));
+      expect(after, before);
+      expect(answer.center.dy, closeTo(after.center.dy, 3));
+      if (attributes.containsKey('direction')) {
+        expect(answer.left, greaterThan(after.right));
+      } else {
+        expect(answer.right, lessThan(after.left));
+      }
+    });
+  }
 
   testWidgets('intrinsic height includes a separate trailing row',
       (tester) async {
@@ -101,7 +139,7 @@ void main() {
     expect(trailing.bottom, lessThanOrEqualTo(editor.bottom));
   });
 
-  testWidgets('a tall trailing target can share the text baseline',
+  testWidgets('a trailing child taller than the text uses a separate row',
       (tester) async {
     final controller = FleatherController(
       document: ParchmentDocument.fromJson([
@@ -129,16 +167,9 @@ void main() {
       ),
     ));
 
-    final text = tester.renderObject<RenderParagraph>(
-        find.text('abc', findRichText: true));
-    final answer = tester.renderObject<RenderParagraph>(find.text('answer'));
-    double baseline(RenderParagraph paragraph) {
-      final distance =
-          paragraph.computeDistanceToActualBaseline(TextBaseline.alphabetic);
-      return paragraph.localToGlobal(Offset(0, distance)).dy;
-    }
-    expect(baseline(answer), closeTo(baseline(text), 2));
-    expect(tester.getRect(find.byKey(key)).bottom,
+    final text = find.text('abc', findRichText: true);
+    expect(tester.getTopLeft(find.byKey(key)).dy, tester.getBottomLeft(text).dy);
+    expect(tester.getBottomLeft(find.byKey(key)).dy,
         lessThan(tester.getTopLeft(find.text('next', findRichText: true)).dy));
   });
 

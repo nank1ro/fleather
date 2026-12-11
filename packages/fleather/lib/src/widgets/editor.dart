@@ -267,8 +267,14 @@ class FleatherEditor extends StatefulWidget {
 
   /// Supplies a child for a text line, or null to leave the line unchanged.
   ///
-  /// The child follows the last visual row at the logical end. When it cannot
-  /// fit there, it uses an extra row. Block embeds do not call the builder.
+  /// The child prefers the logical end of the last visual row. If it only
+  /// fits at the opposite edge, it uses that edge. A child that fits at
+  /// neither edge or is taller than the text row uses an extra row.
+  /// Block embeds do not call the builder.
+  ///
+  /// Intrinsic height includes the child's full height because its position
+  /// depends on the laid-out text. Widgets such as [IntrinsicHeight] can
+  /// therefore allocate extra space even when the child fits beside the text.
   final FleatherLineTrailingBuilder? lineTrailingBuilder;
 
   /// Configuration that details how spell check should be performed.

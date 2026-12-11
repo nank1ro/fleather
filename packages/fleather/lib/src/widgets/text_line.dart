@@ -167,7 +167,7 @@ class _TextLineState extends State<TextLine> {
         .map((node) => _segmentToTextSpan(node, theme))
         .toList(growable: false);
     return TextSpan(
-      style: _getParagraphTextStyle(node.style, theme),
+      style: paragraphStyle(node, theme),
       children: children,
     );
   }
@@ -259,10 +259,10 @@ class _TextLineState extends State<TextLine> {
     return TextRange(start: start, end: start + length);
   }
 
-  TextStyle _getParagraphTextStyle(
-      ParchmentStyle style, FleatherThemeData theme) {
+  /// Base style of the line, including its heading and block formatting.
+  static TextStyle paragraphStyle(LineNode node, FleatherThemeData theme) {
     var textStyle = const TextStyle();
-    final heading = widget.node.style.get(ParchmentAttribute.heading);
+    final heading = node.style.get(ParchmentAttribute.heading);
     if (heading == ParchmentAttribute.heading.level1) {
       textStyle = textStyle.merge(theme.heading1.style);
     } else if (heading == ParchmentAttribute.heading.level2) {
@@ -279,7 +279,7 @@ class _TextLineState extends State<TextLine> {
       textStyle = textStyle.merge(theme.paragraph.style);
     }
 
-    final block = style.get(ParchmentAttribute.block);
+    final block = node.style.get(ParchmentAttribute.block);
     if (block == ParchmentAttribute.block.quote) {
       textStyle = textStyle.merge(theme.quote.style);
     } else if (block == ParchmentAttribute.block.code) {

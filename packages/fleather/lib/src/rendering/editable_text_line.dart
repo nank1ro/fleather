@@ -738,42 +738,38 @@ class RenderEditableTextLine extends RenderEditableBox {
         text.getFullHeightForCaret(end) ?? text.preferredLineHeight;
     final rowCenter = caret.dy + rowHeight / 2;
     final rtl = textDirection == TextDirection.rtl;
-    var edge = caret.dx;
+    var left = caret.dx;
+    var right = caret.dx;
     // The logical end of mixed-direction text can be inside the visual row.
     for (final box in text.getBoxesForSelection(
         TextSelection(baseOffset: 0, extentOffset: end.offset))) {
       if (box.top <= rowCenter && box.bottom >= rowCenter) {
-        edge = rtl ? math.min(edge, box.left) : math.max(edge, box.right);
+        left = math.min(left, box.left);
+        right = math.max(right, box.right);
       }
     }
 
-    final firstBaseline = text.getDistanceToBaseline(TextBaseline.alphabetic,
-        onlyReal: true);
-    final childBaseline = child.getDistanceToBaseline(TextBaseline.alphabetic,
-        onlyReal: true);
-    final dx = rtl ? edge - gap - child.size.width : edge + gap;
+    final leftSlot = left - gap - child.size.width;
+    final rightSlot = right + gap;
+    bool fits(double dx) =>
+        dx >= 0 && dx + child.size.width <= constraints.maxWidth;
+    var dx = rtl ? leftSlot : rightSlot;
+    if (!fits(dx)) dx = rtl ? rightSlot : leftSlot;
     final firstCaret =
         text.getOffsetForCaret(const TextPosition(offset: 0), Rect.zero);
     final rowTop = math.max(0.0, caret.dy - firstCaret.dy);
     final maxTop = text.size.height - child.size.height;
-    final baselineTop = firstBaseline != null && childBaseline != null
-        ? firstBaseline + rowTop - childBaseline
-        : null;
-    // A child with a baseline on this row may extend its bottom, for
-    // example to leave space under its label for a touch target.
-    final canExtendRow = baselineTop != null &&
-        childBaseline! <= text.size.height - rowTop;
-    if (dx >= 0 &&
-        dx + child.size.width <= constraints.maxWidth &&
-        (maxTop >= rowTop || canExtendRow)) {
-      final top = maxTop >= rowTop
-          ? (baselineTop ?? rowCenter - child.size.height / 2)
-              .clamp(rowTop, maxTop)
-          : math.max(rowTop, baselineTop!);
-      parentData.offset = origin.translate(dx, top);
-      return Size(
-          math.max(text.size.width, dx + child.size.width),
-          math.max(text.size.height, top + child.size.height));
+    if (fits(dx) && maxTop >= rowTop) {
+      final firstBaseline = text.getDistanceToBaseline(TextBaseline.alphabetic,
+          onlyReal: true);
+      final childBaseline = child.getDistanceToBaseline(TextBaseline.alphabetic,
+          onlyReal: true);
+      final top = firstBaseline != null && childBaseline != null
+          ? firstBaseline + rowTop - childBaseline
+          : rowCenter - child.size.height / 2;
+      parentData.offset = origin.translate(dx, top.clamp(rowTop, maxTop));
+      return Size(math.max(text.size.width, dx + child.size.width),
+          text.size.height);
     }
 
     final width = math.max(text.size.width, child.size.width);

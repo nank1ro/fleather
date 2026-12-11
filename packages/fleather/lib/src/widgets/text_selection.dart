@@ -1756,6 +1756,7 @@ class EditorTextSelectionGestureDetectorBuilder {
   /// Whether the Shift key was pressed when the most recent [PointerDownEvent]
   /// was tracked by the [BaseTapAndDragGestureRecognizer].
   bool _isShiftPressed = false;
+  bool _desktopTapSelectionDeferred = false;
 
   /// The viewport offset pixels of any [Scrollable] containing the
   /// [renderEditor] at the last drag start.
@@ -1853,49 +1854,39 @@ class EditorTextSelectionGestureDetectorBuilder {
         kind == PointerDeviceKind.touch ||
         kind == PointerDeviceKind.stylus;
 
-    // It is impossible to extend the selection when the shift key is pressed, if the
-    // renderEditor.selection is invalid.
-    final bool isShiftPressedValid = _isShiftPressed;
-    // Desktop selection can change here, before a trailing control wins the
-    // tap. Keep the recorded position for tap-up handlers on every platform.
+    _desktopTapSelectionDeferred = false;
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
       case TargetPlatform.fuchsia:
-        // On mobile platforms the selection is set on tap up.
         editor.hideToolbar(false);
       case TargetPlatform.iOS:
-        // On mobile platforms the selection is set on tap up.
         break;
       case TargetPlatform.macOS:
-        if (!shouldSelectOnTapDown(details.globalPosition)) return;
-        editor.hideToolbar();
-        // On macOS, a shift-tapped unfocused field expands from 0, not from the
-        // previous selection.
-        if (isShiftPressedValid) {
-          final TextSelection? fromSelection = renderEditor.hasFocus
-              ? null
-              : const TextSelection.collapsed(offset: 0);
-          _expandSelection(
-            details.globalPosition,
-            SelectionChangedCause.tap,
-            fromSelection,
-          );
-          return;
-        }
-        // On macOS, a tap/click places the selection in a precise position.
-        // This differs from iOS/iPadOS, where if the gesture is done by a touch
-        // then the selection moves to the closest word edge, instead of a
-        // precise position.
-        renderEditor.selectPosition(cause: SelectionChangedCause.tap);
       case TargetPlatform.linux:
       case TargetPlatform.windows:
-        if (!shouldSelectOnTapDown(details.globalPosition)) return;
-        editor.hideToolbar();
-        if (isShiftPressedValid) {
-          _extendSelection(details.globalPosition, SelectionChangedCause.tap);
-          return;
+        // A trailing control can still win the tap. Wait for tap-up before
+        // changing selection there.
+        _desktopTapSelectionDeferred =
+            !shouldSelectOnTapDown(details.globalPosition);
+        if (!_desktopTapSelectionDeferred) {
+          _selectDesktopTap(details.globalPosition);
         }
-        renderEditor.selectPosition(cause: SelectionChangedCause.tap);
+    }
+  }
+
+  void _selectDesktopTap(Offset position) {
+    editor.hideToolbar();
+    if (!_isShiftPressed) {
+      renderEditor.selectPosition(cause: SelectionChangedCause.tap);
+    } else if (defaultTargetPlatform == TargetPlatform.macOS) {
+      // A shift-tapped unfocused field expands from the start on macOS.
+      _expandSelection(
+        position,
+        SelectionChangedCause.tap,
+        renderEditor.hasFocus ? null : const TextSelection.collapsed(offset: 0),
+      );
+    } else {
+      _extendSelection(position, SelectionChangedCause.tap);
     }
   }
 
@@ -1967,8 +1958,9 @@ class EditorTextSelectionGestureDetectorBuilder {
         case TargetPlatform.linux:
         case TargetPlatform.macOS:
         case TargetPlatform.windows:
-          break;
-        // On desktop platforms the selection is set on tap down.
+          if (_desktopTapSelectionDeferred) {
+            _selectDesktopTap(details.globalPosition);
+          }
         case TargetPlatform.android:
           if (isShiftPressedValid) {
             _extendSelection(details.globalPosition, SelectionChangedCause.tap);
