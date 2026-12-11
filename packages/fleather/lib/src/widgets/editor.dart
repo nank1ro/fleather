@@ -581,14 +581,9 @@ class _FleatherEditorSelectionGestureDetectorBuilder
   }
 
   @override
-  void onTapDown(TapDragDownDetails details) {
-    // Desktop selection can change on down, before the child wins the tap.
-    if (_state.widget.lineTrailingBuilder != null &&
-        renderEditor.hitsLineTrailing(details.globalPosition)) {
-      return;
-    }
-    super.onTapDown(details);
-  }
+  bool shouldSelectOnTapDown(Offset position) =>
+      _state.widget.lineTrailingBuilder == null ||
+      !renderEditor.hitsLineTrailing(position);
 
   @override
   void onSingleTapUp(TapDragUpDetails details) {
@@ -2045,7 +2040,6 @@ class RawEditorState extends EditorState
             enableInteractiveSelection: widget.enableInteractiveSelection,
             body: TextLine(
               node: node,
-              alignToStart: trailing != null,
               readOnly: widget.readOnly,
               controller: widget.controller,
               embedBuilder: widget.embedBuilder,

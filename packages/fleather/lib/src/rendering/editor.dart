@@ -718,7 +718,7 @@ class RenderEditor extends RenderEditableContainerBox
         hitTest: (result, at) => defaultHitTestChildren(result, position: at),
       );
 
-  /// Whether this point hits an interactive trailing child of a text line.
+  /// Whether this point hits a trailing child of a text line.
   bool hitsLineTrailing(Offset globalPosition) {
     final result = BoxHitTestResult();
     hitTest(result, position: globalToLocal(globalPosition));

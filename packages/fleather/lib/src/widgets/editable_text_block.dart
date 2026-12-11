@@ -86,7 +86,6 @@ class EditableTextBlock extends StatelessWidget {
           devicePixelRatio: MediaQuery.of(context).devicePixelRatio,
           body: TextLine(
             node: line,
-            alignToStart: trailing != null,
             readOnly: readOnly,
             controller: controller,
             embedBuilder: embedBuilder,

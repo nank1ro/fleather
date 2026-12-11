@@ -646,12 +646,12 @@ class RenderEditableTextLine extends RenderEditableBox {
     _resolvePadding();
     final horizontalPadding = _resolvedPadding!.left + _resolvedPadding!.right;
     final verticalPadding = _resolvedPadding!.top + _resolvedPadding!.bottom;
-    if (body != null) {
-      return body!
-              .getMinIntrinsicHeight(math.max(0.0, width - horizontalPadding)) +
-          verticalPadding;
-    }
-    return verticalPadding;
+    final innerWidth = math.max(0.0, width - horizontalPadding);
+    // Only layout knows whether the child fits beside the last text row.
+    // Allow room for a separate row when sizing the editor intrinsically.
+    return verticalPadding +
+        (body?.getMinIntrinsicHeight(innerWidth) ?? 0) +
+        (trailing?.getMinIntrinsicHeight(innerWidth) ?? 0);
   }
 
   @override
@@ -659,12 +659,10 @@ class RenderEditableTextLine extends RenderEditableBox {
     _resolvePadding();
     final horizontalPadding = _resolvedPadding!.left + _resolvedPadding!.right;
     final verticalPadding = _resolvedPadding!.top + _resolvedPadding!.bottom;
-    if (body != null) {
-      return body!
-              .getMaxIntrinsicHeight(math.max(0.0, width - horizontalPadding)) +
-          verticalPadding;
-    }
-    return verticalPadding;
+    final innerWidth = math.max(0.0, width - horizontalPadding);
+    return verticalPadding +
+        (body?.getMaxIntrinsicHeight(innerWidth) ?? 0) +
+        (trailing?.getMaxIntrinsicHeight(innerWidth) ?? 0);
   }
 
   @override
@@ -758,15 +756,24 @@ class RenderEditableTextLine extends RenderEditableBox {
         text.getOffsetForCaret(const TextPosition(offset: 0), Rect.zero);
     final rowTop = math.max(0.0, caret.dy - firstCaret.dy);
     final maxTop = text.size.height - child.size.height;
+    final baselineTop = firstBaseline != null && childBaseline != null
+        ? firstBaseline + rowTop - childBaseline
+        : null;
+    // A child with a baseline on this row may extend its bottom, for
+    // example to leave space under its label for a touch target.
+    final canExtendRow = baselineTop != null &&
+        childBaseline! <= text.size.height - rowTop;
     if (dx >= 0 &&
         dx + child.size.width <= constraints.maxWidth &&
-        maxTop >= rowTop) {
-      final baselineTop = firstBaseline != null && childBaseline != null
-          ? firstBaseline + rowTop - childBaseline
-          : rowCenter - child.size.height / 2;
-      parentData.offset = origin.translate(dx, baselineTop.clamp(rowTop, maxTop));
+        (maxTop >= rowTop || canExtendRow)) {
+      final top = maxTop >= rowTop
+          ? (baselineTop ?? rowCenter - child.size.height / 2)
+              .clamp(rowTop, maxTop)
+          : math.max(rowTop, baselineTop!);
+      parentData.offset = origin.translate(dx, top);
       return Size(
-          math.max(text.size.width, dx + child.size.width), text.size.height);
+          math.max(text.size.width, dx + child.size.width),
+          math.max(text.size.height, top + child.size.height));
     }
 
     final width = math.max(text.size.width, child.size.width);
