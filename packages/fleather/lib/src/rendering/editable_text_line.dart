@@ -14,7 +14,7 @@ import 'editable_box.dart';
 
 const double _kCursorHeightOffset = 2.0; // pixels
 
-enum TextLineSlot { leading, body }
+enum TextLineSlot { leading, body, trailing }
 
 class RenderEditableTextLine extends RenderEditableBox {
   /// Creates new editable paragraph render box.
@@ -183,6 +183,9 @@ class RenderEditableTextLine extends RenderEditableBox {
     if (_body != null) {
       yield _body!;
     }
+    if (_trailing != null) {
+      yield _trailing!;
+    }
   }
 
   RenderBox? get leading => _leading;
@@ -198,6 +201,26 @@ class RenderEditableTextLine extends RenderEditableBox {
   set body(RenderContentProxyBox? value) {
     _body =
         _updateChild(_body, value, TextLineSlot.body) as RenderContentProxyBox?;
+  }
+
+  RenderBox? get trailing => _trailing;
+  RenderBox? _trailing;
+
+  set trailing(RenderBox? value) {
+    _trailing = _updateChild(_trailing, value, TextLineSlot.trailing);
+  }
+
+  /// Bottom of a trailing child on its own row, in local coordinates.
+  double? get trailingRowBottom {
+    final child = trailing;
+    final text = body;
+    if (child == null || text == null) return null;
+    final offset = (child.parentData as BoxParentData).offset;
+    final textOffset = (text.parentData as BoxParentData).offset;
+    if (offset.dy < textOffset.dy + text.size.height || child.size.isEmpty) {
+      return null;
+    }
+    return offset.dy + child.size.height;
   }
 
   RenderBox? _updateChild(
@@ -589,6 +612,7 @@ class RenderEditableTextLine extends RenderEditableBox {
 
     add(leading, 'leading');
     add(body, 'body');
+    add(trailing, 'trailing');
     return value;
   }
 
@@ -689,12 +713,67 @@ class RenderEditableTextLine extends RenderEditableBox {
       parentData.offset = Offset(dxOffset, _resolvedPadding!.top);
     }
 
-    size = constraints.constrain(Size(
-      _resolvedPadding!.left + body!.size.width + _resolvedPadding!.right,
-      _resolvedPadding!.top + body!.size.height + _resolvedPadding!.bottom,
-    ));
+    final contentSize = trailing == null
+        ? body!.size
+        : _layoutTrailing(innerConstraints, bodyParentData.offset);
+    size = constraints.constrain(_resolvedPadding!.inflateSize(contentSize));
 
     _computeCaretPrototype();
+  }
+
+  Size _layoutTrailing(BoxConstraints constraints, Offset origin) {
+    const gap = 8.0;
+    final text = body!;
+    final child = trailing!;
+    child.layout(BoxConstraints(maxWidth: constraints.maxWidth),
+        parentUsesSize: true);
+    final parentData = child.parentData as BoxParentData;
+    if (child.size.isEmpty) {
+      parentData.offset = origin;
+      return text.size;
+    }
+
+    final end = TextPosition(
+        offset: node.length - 1, affinity: TextAffinity.upstream);
+    final caret = text.getOffsetForCaret(end, Rect.zero);
+    final rowHeight =
+        text.getFullHeightForCaret(end) ?? text.preferredLineHeight;
+    final rowCenter = caret.dy + rowHeight / 2;
+    final rtl = textDirection == TextDirection.rtl;
+    var edge = caret.dx;
+    // The logical end of mixed-direction text can be inside the visual row.
+    for (final box in text.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: end.offset))) {
+      if (box.top <= rowCenter && box.bottom >= rowCenter) {
+        edge = rtl ? math.min(edge, box.left) : math.max(edge, box.right);
+      }
+    }
+
+    final firstBaseline = text.getDistanceToBaseline(TextBaseline.alphabetic,
+        onlyReal: true);
+    final childBaseline = child.getDistanceToBaseline(TextBaseline.alphabetic,
+        onlyReal: true);
+    final dx = rtl ? edge - gap - child.size.width : edge + gap;
+    final dy = firstBaseline != null && childBaseline != null
+        ? firstBaseline +
+            caret.dy -
+            text.getOffsetForCaret(const TextPosition(offset: 0), Rect.zero).dy -
+            childBaseline
+        : rowCenter - child.size.height / 2;
+    if (dx >= 0 &&
+        dx + child.size.width <= constraints.maxWidth &&
+        dy >= 0 &&
+        dy + child.size.height <= text.size.height &&
+        child.size.height <= rowHeight) {
+      parentData.offset = origin.translate(dx, dy);
+      return Size(
+          math.max(text.size.width, dx + child.size.width), text.size.height);
+    }
+
+    final width = math.max(text.size.width, child.size.width);
+    parentData.offset = origin.translate(
+        rtl ? 0 : width - child.size.width, text.size.height);
+    return Size(width, text.size.height + child.size.height);
   }
 
   CursorPainter get _cursorPainter => CursorPainter(
@@ -744,6 +823,10 @@ class RenderEditableTextLine extends RenderEditableBox {
           _cursorController.style.paintAboveText) {
         _paintCursor(context, effectiveOffset);
       }
+    }
+    if (trailing case final child?) {
+      final parentData = child.parentData as BoxParentData;
+      context.paintChild(child, offset + parentData.offset);
     }
   }
 
@@ -813,6 +896,16 @@ class RenderEditableTextLine extends RenderEditableBox {
 
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    if (trailing case final child?) {
+      final parentData = child.parentData as BoxParentData;
+      if (result.addWithPaintOffset(
+        offset: parentData.offset,
+        position: position,
+        hitTest: (result, at) => child.hitTest(result, position: at),
+      )) {
+        return true;
+      }
+    }
     if (leading != null) {
       final childParentData = leading!.parentData as BoxParentData;
       final isHit = result.addWithPaintOffset(

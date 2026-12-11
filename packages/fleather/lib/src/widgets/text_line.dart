@@ -28,6 +28,9 @@ class TextLine extends StatefulWidget {
   final LinkActionPicker linkActionPicker;
   final TextWidthBasis textWidthBasis;
 
+  /// Uses the logical start for lines without an alignment attribute.
+  final bool alignToStart;
+
   const TextLine({
     super.key,
     required this.node,
@@ -37,6 +40,7 @@ class TextLine extends StatefulWidget {
     required this.onLaunchUrl,
     required this.linkActionPicker,
     required this.textWidthBasis,
+    this.alignToStart = false,
   });
 
   @override
@@ -158,7 +162,7 @@ class _TextLineState extends State<TextLine> {
     } else if (alignment == ParchmentAttribute.justify) {
       return TextAlign.justify;
     }
-    return TextAlign.left;
+    return widget.alignToStart ? TextAlign.start : TextAlign.left;
   }
 
   TextSpan buildText(

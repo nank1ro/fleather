@@ -79,6 +79,9 @@ Widget defaultSpellCheckMenuBuilder(
 typedef FleatherEmbedBuilder = Widget Function(
     BuildContext context, EmbedNode node);
 
+/// Builds a widget to display after a line's text.
+typedef FleatherLineTrailingBuilder = Widget? Function(LineNode line);
+
 /// Default implementation of a builder function for embeddable objects in
 /// Fleather.
 ///
@@ -262,6 +265,12 @@ class FleatherEditor extends StatefulWidget {
   /// Defaults to [defaultFleatherEmbedBuilder].
   final FleatherEmbedBuilder embedBuilder;
 
+  /// Supplies a child for a text line, or null to leave the line unchanged.
+  ///
+  /// The child follows the last visual row at the logical end. When it cannot
+  /// fit there, it uses an extra row. Block embeds do not call the builder.
+  final FleatherLineTrailingBuilder? lineTrailingBuilder;
+
   /// Configuration that details how spell check should be performed.
   ///
   /// Specifies the [SpellCheckService] used to spell check text input and the
@@ -339,6 +348,7 @@ class FleatherEditor extends StatefulWidget {
       this.clipboardStatus,
       this.contextMenuBuilder = defaultContextMenuBuilder,
       this.embedBuilder = defaultFleatherEmbedBuilder,
+      this.lineTrailingBuilder,
       this.linkActionPickerDelegate = defaultLinkActionPickerDelegate,
       this.textSelectionControls});
 
@@ -514,6 +524,7 @@ class _FleatherEditorState extends State<FleatherEditor>
       scrollPhysics: widget.scrollPhysics,
       onLaunchUrl: widget.onLaunchUrl,
       embedBuilder: widget.embedBuilder,
+      lineTrailingBuilder: widget.lineTrailingBuilder,
       spellCheckConfiguration: widget.spellCheckConfiguration,
       linkActionPickerDelegate: widget.linkActionPickerDelegate,
       clipboardManager: widget.clipboardManager,
@@ -567,6 +578,16 @@ class _FleatherEditorSelectionGestureDetectorBuilder
     if (delegate.selectionEnabled && shouldShowSelectionToolbar) {
       editor.showToolbar();
     }
+  }
+
+  @override
+  void onTapDown(TapDragDownDetails details) {
+    // Desktop selection can change on down, before the child wins the tap.
+    if (_state.widget.lineTrailingBuilder != null &&
+        renderEditor.hitsLineTrailing(details.globalPosition)) {
+      return;
+    }
+    super.onTapDown(details);
   }
 
   @override
@@ -628,6 +649,7 @@ class RawEditor extends StatefulWidget {
     this.contextMenuBuilder = defaultContextMenuBuilder,
     this.spellCheckConfiguration,
     this.embedBuilder = defaultFleatherEmbedBuilder,
+    this.lineTrailingBuilder,
     this.linkActionPickerDelegate = defaultLinkActionPickerDelegate,
   })  : assert(maxHeight == null || maxHeight > 0),
         assert(minHeight == null || minHeight >= 0),
@@ -813,6 +835,9 @@ class RawEditor extends StatefulWidget {
   ///
   /// Defaults to [defaultFleatherEmbedBuilder].
   final FleatherEmbedBuilder embedBuilder;
+
+  /// See [FleatherEditor.lineTrailingBuilder].
+  final FleatherLineTrailingBuilder? lineTrailingBuilder;
 
   final LinkActionPickerDelegate linkActionPickerDelegate;
 
@@ -2003,10 +2028,15 @@ class RawEditorState extends EditorState
     final result = <Widget>[];
     for (final node in widget.controller.document.root.children) {
       if (node is LineNode) {
+        final trailing = node.hasBlockEmbed
+            ? null
+            : widget.lineTrailingBuilder?.call(node);
         result.add(Directionality(
+          key: widget.lineTrailingBuilder == null ? null : ObjectKey(node),
           textDirection: getDirectionOfNode(node),
           child: EditableTextLine(
             node: node,
+            trailing: trailing,
             indentWidth: _getIndentForLine(node),
             spacing: _getSpacingForLine(node, _themeData),
             cursorController: _cursorController,
@@ -2015,6 +2045,7 @@ class RawEditorState extends EditorState
             enableInteractiveSelection: widget.enableInteractiveSelection,
             body: TextLine(
               node: node,
+              alignToStart: trailing != null,
               readOnly: widget.readOnly,
               controller: widget.controller,
               embedBuilder: widget.embedBuilder,
@@ -2030,6 +2061,7 @@ class RawEditorState extends EditorState
       } else if (node is BlockNode) {
         final block = node.style.get(ParchmentAttribute.block);
         result.add(Directionality(
+          key: widget.lineTrailingBuilder == null ? null : ObjectKey(node),
           textDirection: getDirectionOfNode(node),
           child: EditableTextBlock(
             node: node,
@@ -2046,6 +2078,7 @@ class RawEditorState extends EditorState
                 ? const EdgeInsets.all(16.0)
                 : null,
             embedBuilder: widget.embedBuilder,
+            lineTrailingBuilder: widget.lineTrailingBuilder,
             linkActionPicker: _linkActionPicker,
             onLaunchUrl: widget.onLaunchUrl,
           ),

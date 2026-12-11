@@ -25,6 +25,7 @@ class EditableTextBlock extends StatelessWidget {
   final bool enableInteractiveSelection;
   final bool hasFocus;
   final FleatherEmbedBuilder embedBuilder;
+  final FleatherLineTrailingBuilder? lineTrailingBuilder;
   final LinkActionPicker linkActionPicker;
   final ValueChanged<String?>? onLaunchUrl;
   final EdgeInsets? contentPadding;
@@ -42,6 +43,7 @@ class EditableTextBlock extends StatelessWidget {
     required this.enableInteractiveSelection,
     required this.hasFocus,
     required this.embedBuilder,
+    this.lineTrailingBuilder,
     required this.linkActionPicker,
     this.onLaunchUrl,
     this.contentPadding,
@@ -71,16 +73,20 @@ class EditableTextBlock extends StatelessWidget {
     var index = 0;
     for (final line in lineNodes) {
       final nodeTextDirection = getDirectionOfNode(line);
+      final trailing = line.hasBlockEmbed ? null : lineTrailingBuilder?.call(line);
       children.add(Directionality(
+        key: lineTrailingBuilder == null ? null : ObjectKey(line),
         textDirection: nodeTextDirection,
         child: EditableTextLine(
           node: line,
+          trailing: trailing,
           spacing: _getSpacingForLine(line, index, count, theme),
           leading: leadingWidgets?[index],
           indentWidth: _getIndentWidth(line),
           devicePixelRatio: MediaQuery.of(context).devicePixelRatio,
           body: TextLine(
             node: line,
+            alignToStart: trailing != null,
             readOnly: readOnly,
             controller: controller,
             embedBuilder: embedBuilder,
