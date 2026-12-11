@@ -724,9 +724,15 @@ class RenderEditor extends RenderEditableContainerBox
     hitTest(result, position: globalToLocal(globalPosition));
     return result.path.any((entry) {
       final target = entry.target;
-      final parent = target is RenderBox ? target.parent : null;
-      return parent is RenderEditableTextLine &&
-          identical(target, parent.trailing);
+      var child = target is RenderObject ? target : null;
+      while (child != null && child != this) {
+        final parent = child.parent;
+        if (parent is RenderEditableTextLine) {
+          return identical(child, parent.trailing);
+        }
+        child = parent;
+      }
+      return false;
     });
   }
 

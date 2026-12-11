@@ -760,11 +760,12 @@ class RenderEditableTextLine extends RenderEditableBox {
             text.getOffsetForCaret(const TextPosition(offset: 0), Rect.zero).dy -
             childBaseline
         : rowCenter - child.size.height / 2;
+    final rowTop =
+        text.size.height - math.max(rowHeight, text.preferredLineHeight);
     if (dx >= 0 &&
         dx + child.size.width <= constraints.maxWidth &&
-        dy >= 0 &&
-        dy + child.size.height <= text.size.height &&
-        child.size.height <= rowHeight) {
+        dy >= math.max(0, rowTop) &&
+        dy + child.size.height <= text.size.height) {
       parentData.offset = origin.translate(dx, dy);
       return Size(
           math.max(text.size.width, dx + child.size.width), text.size.height);
