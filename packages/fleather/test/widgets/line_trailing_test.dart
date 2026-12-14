@@ -228,7 +228,8 @@ void main() {
     widths.value = lastGlyph().right + 30;
     await tester.pump();
     expect(tester.getTopLeft(trailing).dy, greaterThan(lastGlyph().bottom));
-    expect(tester.getTopRight(trailing).dx, widths.value);
+    // Its own row starts where the text starts.
+    expect(tester.getTopLeft(trailing).dx, tester.getTopLeft(text).dx);
     expect(tester.getBottomLeft(trailing).dy,
         lessThan(tester.getTopLeft(next).dy));
     await tester.tapAt(tester.getCenter(trailing), kind: PointerDeviceKind.mouse);
@@ -280,5 +281,41 @@ void main() {
     final answer = tester.getRect(find.byKey(key));
     expect(answer.right, lessThan(glyph.left));
     expect(answer.center.dy, closeTo(glyph.center.dy, 3));
+  });
+
+  testWidgets('an RTL trailing child on its own row starts at the right',
+      (tester) async {
+    const input = 'سلام سلام سلام سلام';
+    final controller = FleatherController(
+      document: ParchmentDocument.fromJson([
+        {'insert': input},
+        {
+          'insert': '\n',
+          'attributes': {'direction': 'rtl', 'alignment': 'right'},
+        },
+      ]),
+    );
+    addTearDown(controller.dispose);
+    const key = ValueKey('trailing');
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 140,
+            child: FleatherEditor(
+              controller: controller,
+              lineTrailingBuilder: (_) =>
+                  const SizedBox(key: key, width: 120, height: 12),
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    final text = find.text(input, findRichText: true);
+    final answer = tester.getRect(find.byKey(key));
+    expect(answer.top, greaterThanOrEqualTo(tester.getBottomLeft(text).dy));
+    expect(answer.right, tester.getTopRight(text).dx);
   });
 }
