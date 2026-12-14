@@ -79,6 +79,9 @@ Widget defaultSpellCheckMenuBuilder(
 typedef FleatherEmbedBuilder = Widget Function(
     BuildContext context, EmbedNode node);
 
+/// Builds a widget to display after a line's text.
+typedef FleatherLineTrailingBuilder = Widget? Function(LineNode line);
+
 /// Default implementation of a builder function for embeddable objects in
 /// Fleather.
 ///
@@ -262,6 +265,18 @@ class FleatherEditor extends StatefulWidget {
   /// Defaults to [defaultFleatherEmbedBuilder].
   final FleatherEmbedBuilder embedBuilder;
 
+  /// Supplies a child for a text line, or null to leave the line unchanged.
+  ///
+  /// The child prefers the logical end of the last visual row. If it only
+  /// fits at the opposite edge, it uses that edge. A child that fits at
+  /// neither edge or is taller than the text row uses an extra row.
+  /// Block embeds do not call the builder.
+  ///
+  /// Intrinsic height includes the child's full height because its position
+  /// depends on the laid-out text. Widgets such as [IntrinsicHeight] can
+  /// therefore allocate extra space even when the child fits beside the text.
+  final FleatherLineTrailingBuilder? lineTrailingBuilder;
+
   /// Configuration that details how spell check should be performed.
   ///
   /// Specifies the [SpellCheckService] used to spell check text input and the
@@ -339,6 +354,7 @@ class FleatherEditor extends StatefulWidget {
       this.clipboardStatus,
       this.contextMenuBuilder = defaultContextMenuBuilder,
       this.embedBuilder = defaultFleatherEmbedBuilder,
+      this.lineTrailingBuilder,
       this.linkActionPickerDelegate = defaultLinkActionPickerDelegate,
       this.textSelectionControls});
 
@@ -514,6 +530,7 @@ class _FleatherEditorState extends State<FleatherEditor>
       scrollPhysics: widget.scrollPhysics,
       onLaunchUrl: widget.onLaunchUrl,
       embedBuilder: widget.embedBuilder,
+      lineTrailingBuilder: widget.lineTrailingBuilder,
       spellCheckConfiguration: widget.spellCheckConfiguration,
       linkActionPickerDelegate: widget.linkActionPickerDelegate,
       clipboardManager: widget.clipboardManager,
@@ -568,6 +585,11 @@ class _FleatherEditorSelectionGestureDetectorBuilder
       editor.showToolbar();
     }
   }
+
+  @override
+  bool shouldSelectOnTapDown(Offset position) =>
+      _state.widget.lineTrailingBuilder == null ||
+      !renderEditor.hitsLineTrailing(position);
 
   @override
   void onSingleTapUp(TapDragUpDetails details) {
@@ -628,6 +650,7 @@ class RawEditor extends StatefulWidget {
     this.contextMenuBuilder = defaultContextMenuBuilder,
     this.spellCheckConfiguration,
     this.embedBuilder = defaultFleatherEmbedBuilder,
+    this.lineTrailingBuilder,
     this.linkActionPickerDelegate = defaultLinkActionPickerDelegate,
   })  : assert(maxHeight == null || maxHeight > 0),
         assert(minHeight == null || minHeight >= 0),
@@ -813,6 +836,9 @@ class RawEditor extends StatefulWidget {
   ///
   /// Defaults to [defaultFleatherEmbedBuilder].
   final FleatherEmbedBuilder embedBuilder;
+
+  /// See [FleatherEditor.lineTrailingBuilder].
+  final FleatherLineTrailingBuilder? lineTrailingBuilder;
 
   final LinkActionPickerDelegate linkActionPickerDelegate;
 
@@ -2003,10 +2029,15 @@ class RawEditorState extends EditorState
     final result = <Widget>[];
     for (final node in widget.controller.document.root.children) {
       if (node is LineNode) {
+        final trailing = node.hasBlockEmbed
+            ? null
+            : widget.lineTrailingBuilder?.call(node);
         result.add(Directionality(
+          key: widget.lineTrailingBuilder == null ? null : ObjectKey(node),
           textDirection: getDirectionOfNode(node),
           child: EditableTextLine(
             node: node,
+            trailing: trailing,
             indentWidth: _getIndentForLine(node),
             spacing: _getSpacingForLine(node, _themeData),
             cursorController: _cursorController,
@@ -2030,6 +2061,7 @@ class RawEditorState extends EditorState
       } else if (node is BlockNode) {
         final block = node.style.get(ParchmentAttribute.block);
         result.add(Directionality(
+          key: widget.lineTrailingBuilder == null ? null : ObjectKey(node),
           textDirection: getDirectionOfNode(node),
           child: EditableTextBlock(
             node: node,
@@ -2046,6 +2078,7 @@ class RawEditorState extends EditorState
                 ? const EdgeInsets.all(16.0)
                 : null,
             embedBuilder: widget.embedBuilder,
+            lineTrailingBuilder: widget.lineTrailingBuilder,
             linkActionPicker: _linkActionPicker,
             onLaunchUrl: widget.onLaunchUrl,
           ),

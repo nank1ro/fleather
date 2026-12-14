@@ -10,6 +10,7 @@ import '../../fleather.dart';
 import '../widgets/selection_utils.dart';
 import 'cursor_painter.dart';
 import 'editable_box.dart';
+import 'editable_text_line.dart';
 
 /// Signature for the callback that reports when the user changes the selection
 /// (including the cursor location).
@@ -195,9 +196,9 @@ class RenderEditor extends RenderEditableContainerBox
 
   set offset(ViewportOffset value) {
     if (_offset == value) return;
-    if (attached) _offset.removeListener(markNeedsPaint);
+    if (attached) _offset.removeListener(_handleScroll);
     _offset = value;
-    if (attached) _offset.addListener(markNeedsPaint);
+    if (attached) _offset.addListener(_handleScroll);
     markNeedsLayout();
   }
 
@@ -368,7 +369,17 @@ class RenderEditor extends RenderEditableContainerBox
         TextPosition(offset: caretPosition.offset - child.node.documentOffset);
     final caretTop =
         endpoint.point.dy - child.preferredLineHeight(childPosition) - kMargin;
-    final caretBottom = endpoint.point.dy + kMargin;
+    var caretBottom = endpoint.point.dy + kMargin;
+    if (selection.isCollapsed && child is RenderEditableTextLine) {
+      final trailingBottom = child.trailingRowBottom;
+      if (trailingBottom != null) {
+        final lineTop = (child.parentData as BoxParentData).offset.dy;
+        final bottom = lineTop + trailingBottom;
+        if (bottom - viewportHeight <= caretTop + kMargin) {
+          caretBottom = math.max(caretBottom, bottom);
+        }
+      }
+    }
     final caretHeight = caretBottom - caretTop;
     double? dy;
 
@@ -642,7 +653,18 @@ class RenderEditor extends RenderEditableContainerBox
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    _offset.addListener(markNeedsPaint);
+    _offset.addListener(_handleScroll);
+  }
+
+  @override
+  void detach() {
+    _offset.removeListener(_handleScroll);
+    super.detach();
+  }
+
+  void _handleScroll() {
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
   }
 
   final LayerHandle<ClipRectLayer> _clipRectLayer =
@@ -679,9 +701,39 @@ class RenderEditor extends RenderEditableContainerBox
   }
 
   @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
-    final Offset effectivePosition = position - paintOffset;
-    return defaultHitTestChildren(result, position: effectivePosition);
+  void applyPaintTransform(RenderObject child, Matrix4 transform) {
+    transform.translateByDouble(0, paintOffset.dy, 0, 1);
+    super.applyPaintTransform(child, transform);
+  }
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) =>
+      _hasVisualOverflow ? Offset.zero & size : null;
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      result.addWithPaintOffset(
+        offset: paintOffset,
+        position: position,
+        hitTest: (result, at) => defaultHitTestChildren(result, position: at),
+      );
+
+  /// Whether this point hits a trailing child of a text line.
+  bool hitsLineTrailing(Offset globalPosition) {
+    final result = BoxHitTestResult();
+    hitTest(result, position: globalToLocal(globalPosition));
+    return result.path.any((entry) {
+      final target = entry.target;
+      var child = target is RenderObject ? target : null;
+      while (child != null && child != this) {
+        final parent = child.parent;
+        if (parent is RenderEditableTextLine) {
+          return identical(child, parent.trailing);
+        }
+        child = parent;
+      }
+      return false;
+    });
   }
 
   void _paintHandleLayers(
