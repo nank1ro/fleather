@@ -379,6 +379,34 @@ void main() {
         });
       });
 
+      test('resetHistory keeps selection and pending inline styles', () {
+        fakeAsync((async) {
+          const caret = TextSelection.collapsed(offset: 4);
+          controller.compose(Delta()..insert('Memo'), selection: caret);
+          async.flushTimers();
+          expect(controller.canUndo, isTrue);
+          controller.formatSelection(ParchmentAttribute.bold);
+
+          controller.resetHistory();
+          async.flushTimers();
+
+          expect(controller.canUndo, isFalse);
+          expect(controller.selection, caret);
+          expect(controller.toggledStyles.contains(ParchmentAttribute.bold),
+              isTrue);
+          controller.replaceText(4, 0, 'X',
+              selection: const TextSelection.collapsed(offset: 5));
+          async.flushTimers();
+          expect(
+              controller.document
+                  .collectStyle(4, 1)
+                  .contains(ParchmentAttribute.bold),
+              isTrue);
+          controller.undo();
+          expect(controller.document.toPlainText(), 'Memo\n');
+        });
+      });
+
       test('flushes a pending throttled snapshot before undoing', () {
         fakeAsync((async) {
           // Build "2x2\n3x3\n" and record it to history.

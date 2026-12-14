@@ -92,8 +92,13 @@ mixin RawEditorStateTextInputClientMixin on EditorState
   /// [selection].
   ///
   /// This method may not actually send an update to native side if it thinks
-  /// remote value is up to date or identical.
-  void updateRemoteValueIfNeeded() {
+  /// remote value is up to date or identical. When applying an external edit
+  /// during composition, supply the mapped range after updating the document
+  /// and selection, before delivering the controller's change notification.
+  void updateRemoteValueIfNeeded({TextRange? composing}) =>
+      _updateRemoteValue(composing: composing);
+
+  void _updateRemoteValue({bool force = false, TextRange? composing}) {
     if (!hasConnection) return;
 
     final value = textEditingValue;
@@ -104,10 +109,10 @@ mixin RawEditorStateTextInputClientMixin on EditorState
     // It is important to prevent excessive remote updates as it can cause
     // race conditions.
     var actualValue = value.copyWith(
-      composing: _lastKnownRemoteTextEditingValue?.composing,
+      composing: composing ?? _lastKnownRemoteTextEditingValue?.composing,
     );
 
-    if (actualValue == _lastKnownRemoteTextEditingValue) return;
+    if (!force && actualValue == _lastKnownRemoteTextEditingValue) return;
 
     if (spellCheckEnabled &&
         actualValue.text.isNotEmpty &&
@@ -168,7 +173,37 @@ mixin RawEditorStateTextInputClientMixin on EditorState
   void updateEditingValueWithDeltas(List<TextEditingDelta> textEditingDeltas) {
     if (!shouldCreateInputConnection || textEditingDeltas.isEmpty) return;
 
-    for (final textEditingDelta in textEditingDeltas) {
+    final mapDelta = widget.mapTextEditingDelta;
+    var needsResync = false;
+    var startsBatch = true;
+    TextEditingValue current() => textEditingValue;
+    for (final delta in textEditingDeltas) {
+      final mapped = mapDelta?.call(
+        delta,
+        current,
+        startsBatch: startsBatch,
+      );
+      startsBatch = false;
+      final textEditingDelta = mapDelta == null ? delta : mapped?.delta;
+      final rebased = !identical(delta, textEditingDelta);
+      needsResync = needsResync || rebased;
+      if (textEditingDelta == null) continue;
+      if (mapped?.documentChange case final change?) {
+        _lastKnownRemoteTextEditingValue =
+            textEditingDelta.apply(_lastKnownRemoteTextEditingValue!);
+        widget.controller.composeInputChange(change, textEditingDelta.selection);
+        if (change.map((op) => op.isInsert).contains(true)) hideToolbar(true);
+        continue;
+      }
+      if (rebased &&
+          textEditingDelta is TextEditingDeltaNonTextUpdate &&
+          textEditingDelta.selection == widget.controller.selection &&
+          textEditingDelta.composing ==
+              _lastKnownRemoteTextEditingValue?.composing) {
+        // The stale native update already agrees with the live editor.
+        continue;
+      }
+
       int start = 0, length = 0;
       String data = '';
       if (textEditingDelta is TextEditingDeltaInsertion) {
@@ -237,6 +272,10 @@ mixin RawEditorStateTextInputClientMixin on EditorState
         hideToolbar(true);
       }
     }
+
+    // The platform applied the original deltas. Resend the final state after
+    // mapping or dropping any deltas in this batch.
+    if (needsResync) _updateRemoteValue(force: true);
   }
 
   @override

@@ -80,6 +80,10 @@ class ParchmentDocument {
   Delta toDelta() => Delta.from(_delta);
   Delta _delta;
 
+  /// Creates an independent document with the same contents and edit rules.
+  ParchmentDocument copy() =>
+      ParchmentDocument.fromDelta(toDelta(), heuristics: _heuristics);
+
   /// Returns plain text representation of this document.
   String toPlainText() => _root.children.map((e) => e.toPlainText()).join('');
 
