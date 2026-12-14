@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../testing.dart';
 
+const _colorSwatchKey = Key('color-swatch');
+
 Widget widget(FleatherController controller, {bool withBasic = false}) {
   FlutterError.onError = onErrorIgnoreOverflowErrors;
   Widget backgroundColorBuilder(context, value) => Column(
@@ -18,6 +20,7 @@ Widget widget(FleatherController controller, {bool withBasic = false}) {
             size: 16,
           ),
           Container(
+            key: _colorSwatchKey,
             width: 18,
             height: 4,
             decoration: BoxDecoration(
@@ -39,6 +42,7 @@ Widget widget(FleatherController controller, {bool withBasic = false}) {
             size: 16,
           ),
           Container(
+            key: _colorSwatchKey,
             width: 18,
             height: 4,
             decoration: BoxDecoration(
@@ -120,8 +124,59 @@ Widget widget(FleatherController controller, {bool withBasic = false}) {
   );
 }
 
+Color? _swatchColor(WidgetTester tester, Finder button) {
+  final swatch = tester.widget<Container>(find.descendant(
+    of: button,
+    matching: find.byKey(_colorSwatchKey),
+  ));
+  return (swatch.decoration as BoxDecoration).color;
+}
+
 void main() {
   group('$FleatherToolbar', () {
+    testWidgets('Plain typing and caret moves do not rebuild the toolbar',
+        (tester) async {
+      final controller = FleatherController();
+      final onError = FlutterError.onError;
+      final view = widget(controller);
+      FlutterError.onError = onError;
+      await tester.pumpWidget(view);
+      controller.compose(Delta()..insert('Hello world'));
+      await tester.pumpAndSettle(throttleDuration);
+      expect(controller.canUndo, isTrue);
+
+      final toolbar = tester.element(find.byType(FleatherToolbar));
+      var builds = 0;
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (element == toolbar) builds++;
+        element.visitAncestorElements((ancestor) {
+          if (ancestor != toolbar) return true;
+          builds++;
+          return false;
+        });
+      };
+
+      late final int typingBuilds;
+      try {
+        for (var i = 0; i < 5; i++) {
+          final at = controller.document.length - 1;
+          controller.replaceText(at, 0, 'x',
+              selection: TextSelection.collapsed(offset: at + 1));
+          await tester.pump(throttleDuration);
+        }
+        typingBuilds = builds;
+        builds = 0;
+        for (var i = 0; i < 5; i++) {
+          controller.updateSelection(TextSelection.collapsed(offset: i));
+          await tester.pump();
+        }
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
+
+      expect((typingBuilds, builds), (0, 0));
+    });
+
     testWidgets('Undo/Redo', (tester) async {
       final controller = FleatherController();
       await tester.pumpWidget(widget(controller));
@@ -358,7 +413,10 @@ void main() {
 
     testWidgets('Background color', (tester) async {
       final controller = FleatherController();
-      await tester.pumpWidget(widget(controller));
+      final onError = FlutterError.onError;
+      final view = widget(controller);
+      FlutterError.onError = onError;
+      await tester.pumpWidget(view);
       await tester.pumpAndSettle();
       final backgroundButton = find.byType(ColorButton).first;
       controller.compose(Delta()..insert('Hello world'));
@@ -383,6 +441,13 @@ void main() {
       expect(controller.document.toDelta().first,
           Operation.insert('Hello', {'bg': Colors.black.value32Bits}));
 
+      controller.updateSelection(const TextSelection.collapsed(offset: 8));
+      await tester.pump();
+      expect(_swatchColor(tester, backgroundButton), isNull);
+      controller.updateSelection(const TextSelection.collapsed(offset: 2));
+      await tester.pump();
+      expect(_swatchColor(tester, backgroundButton), Colors.black);
+
       final editor = tester.state<RawEditorState>(find.byType(RawEditor));
       expect(editor.effectiveFocusNode.hasFocus, true);
       expect(editor.hasConnection, true);
@@ -390,16 +455,19 @@ void main() {
 
     testWidgets('Text color', (tester) async {
       final controller = FleatherController();
-      await tester.pumpWidget(widget(controller));
+      final onError = FlutterError.onError;
+      final view = widget(controller);
+      FlutterError.onError = onError;
+      await tester.pumpWidget(view);
       await tester.pumpAndSettle();
-      final backgroundButton = find.byType(ColorButton).last;
+      final textButton = find.byType(ColorButton).last;
       controller.compose(Delta()..insert('Hello world'));
       await tester.pump(throttleDuration);
       controller
           .updateSelection(const TextSelection(baseOffset: 0, extentOffset: 5));
 
       await tester.pumpAndSettle();
-      await tester.tap(backgroundButton);
+      await tester.tap(textButton);
       await tester.pumpAndSettle();
       final colorElement = find.descendant(
           of: find.byKey(const Key('color_selector')),
@@ -417,6 +485,13 @@ void main() {
       await tester.pumpAndSettle(throttleDuration);
       expect(controller.document.toDelta().first,
           Operation.insert('Hello', {'fg': Colors.black.value32Bits}));
+
+      controller.updateSelection(const TextSelection.collapsed(offset: 8));
+      await tester.pump();
+      expect(_swatchColor(tester, textButton), isNull);
+      controller.updateSelection(const TextSelection.collapsed(offset: 2));
+      await tester.pump();
+      expect(_swatchColor(tester, textButton), Colors.black);
 
       final editor = tester.state<RawEditorState>(find.byType(RawEditor));
       expect(editor.effectiveFocusNode.hasFocus, true);
