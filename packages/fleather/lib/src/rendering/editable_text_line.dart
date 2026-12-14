@@ -772,9 +772,10 @@ class RenderEditableTextLine extends RenderEditableBox {
           text.size.height);
     }
 
+    // Its own row starts where the line's text starts.
     final width = math.max(text.size.width, child.size.width);
     parentData.offset = origin.translate(
-        rtl ? 0 : width - child.size.width, text.size.height);
+        rtl ? width - child.size.width : 0, text.size.height);
     return Size(width, text.size.height + child.size.height);
   }
 
